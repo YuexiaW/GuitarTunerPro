@@ -32,3 +32,9 @@ recordings/
 
 # 工具临时目录
 .omo/
+
+# 后台曲库的导入源（80MB 谱面图，线上在 Stratum-Single 的对象存储里；不进包）
+src/assets/music/
+
+# 本地演示脚本（控件/样式试验，不参与打包）
+demo/

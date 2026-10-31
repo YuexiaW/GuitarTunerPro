@@ -6,11 +6,10 @@
 """
 
 import math
-import os
 
 import numpy as np
 
-from core.constants import A4_STANDARD, SIG_GATE
+from core.constants import A4_STANDARD, DEBUG, FRAME_SIZE, SIG_GATE
 from core.tuner_engine import HAS_AUDIOFLUX, AcfDetector
 
 if HAS_AUDIOFLUX:
@@ -91,6 +90,11 @@ class PitchAnalyzer:
         self.detector = (
             af.PitchYIN(samplate=sample_rate) if HAS_AUDIOFLUX else AcfDetector(sample_rate)
         )
+        # 启动打一行：一眼看出这次跑的是哪条算法（桌面 PitchYIN / 无 audioflux 时的自相关回退）
+        algo = "PitchYIN (audioflux)" if HAS_AUDIOFLUX else "AcfDetector (纯 numpy 自相关回退)"
+        print(f"[alg] 检测算法 = {algo} | 采样率 {sample_rate}Hz | 频段 "
+              f"{FREQ_MIN:g}~{FREQ_MAX:g}Hz | 帧长 {FRAME_SIZE} | 门限 {SIG_GATE}",
+              flush=True)
 
     def analyze(self, pcm: bytes) -> tuple[float, float | None]:
         """返回 (rms, freq)；freq 为 None 表示这一帧判为无声/无效"""
@@ -100,8 +104,8 @@ class PitchAnalyzer:
         if HAS_AUDIOFLUX:
             # 噪声门限：安静房间的底噪会让 PitchYIN 偶尔吐出 200~330Hz 的杂散值
             if rms < SIG_GATE:
-                if os.environ.get("TUNER_DEBUG"):
-                    print(f"[dbg] rms={rms:.4f} 低于门限，跳过", flush=True)
+                if DEBUG:
+                    print(f"[raw] rms={rms:.4f} 低于门限，跳过", flush=True)
                 return rms, None
             # 前置低通：PitchYIN 对含高频噪声的弱基频信号会返回 0.0(判为无声)
             filtered = lowpass(audio)
@@ -114,8 +118,9 @@ class PitchAnalyzer:
             freq, conf = self.detector.detect(audio)
             valid = [freq] if freq > 0 and conf >= ACF_MIN_CONFIDENCE else []
 
-        if os.environ.get("TUNER_DEBUG"):
-            print(f"[dbg] rms={rms:.4f} freqs={valid[:5]}", flush=True)
+        if DEBUG:
+            print(f"[raw] rms={rms:.4f} 基频候选={[round(f, 2) for f in valid[:5]]}",
+                  flush=True)
 
         if not valid:
             return rms, None

@@ -59,6 +59,19 @@ def nav_dock(p: dict, *, index: int, on_select,
     )
 
 
+def _tap(route: str, on_select):
+    """导航点击：先打一行日志再切页。
+
+    点不动时靠它分辨是哪一半坏了 —— 终端没有 ``[nav] tap`` 说明点击根本没进
+    Python（UI 命中问题），有 ``[nav] tap`` 但页面不换就是切页环节的问题。
+    """
+    print(f"[nav] tap {route}", flush=True)
+    try:
+        on_select(route)
+    except Exception as ex:  # noqa: BLE001 —— 点击回调里的异常不能只留给 Flet 打
+        print(f"[nav] select {route} failed: {type(ex).__name__}: {ex}", flush=True)
+
+
 def _item(p: dict, i: int, selected: bool, on_select) -> ft.Container:
     route, label, icon, desc = NAV_ITEMS[i]
     return ft.Container(
@@ -81,6 +94,6 @@ def _item(p: dict, i: int, selected: bool, on_select) -> ft.Container:
         animate=ft.Animation(220, ft.AnimationCurve.EASE_OUT),
         ink=True,
         tooltip=f"{label} · {desc}",
-        on_click=lambda e, r=route: on_select(r),
+        on_click=lambda e, r=route: _tap(r, on_select),
         **item_style(p, selected),
     )

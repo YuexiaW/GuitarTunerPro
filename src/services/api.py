@@ -1,0 +1,143 @@
+"""services/api.py —— 后端接口客户端（Stratum-Single / Meridian）
+
+账号在服务器上，客户端只负责发请求。这一层只做三件事：拼 URL、拆信封、把失败翻译成
+一句能直接显示的中文 —— 登录态与令牌落盘在 services/accounts.py。
+
+服务端约定（app.modules.app_user.routes）：
+    POST /v1/app/auth/register   {username, password, nickname?, email?} → {token, refreshToken, userId}
+    POST /v1/app/auth/login      {username, password}                   → {token, refreshToken}
+    POST /v1/app/auth/refresh    {refreshToken}                         → {token, refreshToken}
+    GET  /v1/app/auth/me         Bearer                                 → {id, username, nickname, avatarUrl, ...}
+    POST /v1/app/auth/logout     Bearer                                 → {count}
+
+所有响应都是 ``{code, msg, data}`` 信封，**出错时也带信封**（所以文案直接用 msg，
+不用自己编「服务器开小差」那类假话）。
+
+基址取 settings_state.server（默认 http://127.0.0.1:8000，「我的 → 服务器」可改）。
+
+测试注入：``configure(transport=..., base_url=...)`` 换掉底层 httpx 传输（MockTransport），
+生产路径永远是真实网络。
+"""
+
+from __future__ import annotations
+
+import httpx
+
+from core.constants import API_AUTH_PREFIX, API_BASE_URL, API_SCORE_PREFIX, API_TIMEOUT
+from models.settings import settings_state
+
+#: 令牌失效的业务码（服务端 auth exceptions）：40111 过期 / 40112 无效
+TOKEN_INVALID_CODES = frozenset({40111, 40112})
+
+_transport: httpx.AsyncBaseTransport | None = None   # 测试替身，生产恒为 None
+_base_url: str | None = None                         # 测试用固定基址
+
+
+class ApiError(Exception):
+    """接口失败：``message`` 已经是可以直接显示给用户的中文"""
+
+    def __init__(self, message: str, *, code: int = 0, status: int = 0):
+        super().__init__(message)
+        self.message = message
+        self.code = code        # 信封里的业务码（如 40112），网络层失败时为 0
+        self.status = status    # HTTP 状态码，网络层失败时为 0
+
+    def token_invalid(self) -> bool:
+        """是不是「令牌失效」（过期 / 无效），而不是密码错、服务器挂了"""
+        return self.code in TOKEN_INVALID_CODES or (self.code == 0 and self.status == 401)
+
+
+def configure(*, transport: httpx.AsyncBaseTransport | None = None, base_url: str | None = None):
+    """换传输层 / 固定基址（只给测试用；传 None 复位）"""
+    global _transport, _base_url
+    _transport, _base_url = transport, base_url
+
+
+def base_url() -> str:
+    """当前后端地址（界面上的「服务器」行显示它，登录页也会提示）"""
+    url = (_base_url or settings_state.server or API_BASE_URL).strip().rstrip("/")
+    return url if "://" in url else f"http://{url}"
+
+
+# ============================================================
+# 对外：五个接口
+# ============================================================
+async def register(username: str, password: str) -> dict:
+    """注册并直接拿到令牌（服务端注册即登录）"""
+    return await _request("POST", "/register", json={"username": username, "password": password})
+
+
+async def login(username: str, password: str) -> dict:
+    return await _request("POST", "/login", json={"username": username, "password": password})
+
+
+async def refresh(refresh_token: str) -> dict:
+    return await _request("POST", "/refresh", json={"refreshToken": refresh_token})
+
+
+async def me(token: str) -> dict:
+    return await _request("GET", "/me", token=token)
+
+
+async def logout(token: str) -> None:
+    """通知服务端（JWT 无状态，服务端并不作废令牌；调不通也无所谓）"""
+    await _request("POST", "/logout", token=token)
+
+
+async def songs(keyword: str | None = None) -> dict:
+    """曲库（``GET /v1/score/songs``，**公开接口、不带令牌**：游客也能看谱）
+
+    返回 ``{total, pages, songs: [{id, number, title, pageCount, coverUrl, pages: [...]}]}``；
+    图片 URL 是服务端拼好的相对路径（``/media/...``），拼绝对地址在
+    ``services/library.py`` 做 —— 那里知道当前基址。
+    """
+    params = {"keyword": keyword} if keyword else None
+    return await _request("GET", "/songs", prefix=API_SCORE_PREFIX, params=params)
+
+
+# ============================================================
+# 内部：一次请求 = 拼地址 + 拆信封
+# ============================================================
+async def _request(method: str, path: str, *, json: dict | None = None,
+                   token: str | None = None, prefix: str = API_AUTH_PREFIX,
+                   params: dict | None = None) -> dict:
+    url = f"{base_url()}{prefix}{path}"
+    headers = {"Authorization": f"Bearer {token}"} if token else None
+    try:
+        async with httpx.AsyncClient(timeout=API_TIMEOUT, transport=_transport) as client:
+            response = await client.request(method, url, json=json, headers=headers,
+                                            params=params)
+    except httpx.TimeoutException:
+        raise ApiError("服务器没有响应，检查网络或「我的 → 服务器」地址") from None
+    except httpx.HTTPError:
+        # 连接被拒 / DNS 解析失败 / 证书问题，对用户来说都是「连不上」
+        raise ApiError(f"连不上服务器（{base_url()}）") from None
+
+    try:
+        envelope = response.json()
+    except ValueError:
+        raise ApiError(f"服务器返回了看不懂的内容（HTTP {response.status_code}）",
+                       status=response.status_code) from None
+
+    code = int(envelope.get("code") or 0)
+    message = str(envelope.get("msg") or "")
+    if response.status_code >= 400 or code != 200:
+        raise ApiError(message or f"请求失败（HTTP {response.status_code}）",
+                       code=code, status=response.status_code)
+
+    data = envelope.get("data")
+    return data if isinstance(data, dict) else {}
+
+
+__all__ = [
+    "ApiError",
+    "TOKEN_INVALID_CODES",
+    "base_url",
+    "configure",
+    "login",
+    "logout",
+    "me",
+    "refresh",
+    "register",
+    "songs",
+]

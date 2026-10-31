@@ -1,10 +1,13 @@
-"""应用入口：路由表 + 页面初始化
+"""应用入口：登录门 + 路由表 + 页面初始化
 
-Router manage_views=True（View 由 Layout 产出，支持系统返回手势与 AppBar 返回键），
+根组件是个「门」：既没登录也没选「游客」时只挂登录页（pages/login.py），
+否则挂正常的应用路由树。登录/退出只是改 session_state 的字段，整棵树自己换过来 ——
+不用 page.navigate 跳过去（跳过去要在栈里塞一个 View，返回手势会退回登录页）。
+
 底部导航切换 = 同级路由，路径如下：
     /            调音（PitchPage）
     /metronome   节拍器（占位）
-    /songs       歌谱（占位）
+    /songs       歌谱
     /mine        我的
 """
 
@@ -17,14 +20,31 @@ from app.layout import Layout
 from components.app_bar import apply_theme
 from core.constants import APP_TITLE
 from models.settings import settings_state
+from models.state import SessionState, library_state, session_state
+from pages.login import LoginPage
 from pages.mine import MinePage
-from pages.placeholder import MetronomePage, SongsPage
+from pages.placeholder import MetronomePage
+from pages.songs import SongsPage
 from pages.tuner import PitchPage
+from services import accounts, credentials, library
 from services.tuner import attach, start_capture
 
 
 @ft.component
 def App():
+    """根组件：把登录态当参数传下去（订阅按参数建立，模块级 import 读不算订阅）"""
+    return _Root(session_state)
+
+
+@ft.component
+def _Root(session: SessionState):
+    """登录门：登录过 / 选了先逛逛 → 应用；否则 → 登录页"""
+    if session.open_app():
+        return _app_routes()
+    return _login_routes()
+
+
+def _app_routes() -> ft.Control:
     return ft.Router(
         [
             ft.Route(
@@ -42,7 +62,23 @@ def App():
     )
 
 
-def main(page: ft.Page):
+def _login_routes() -> ft.Control:
+    """登录树全兜底（`:rest*`）：退出登录时路由可能停在 /mine，
+    匹配不到时 Router 返回 None（页面直接白屏），所以这里任何路径都落登录页。"""
+    return ft.Router(
+        [
+            ft.Route(index=True, component=LoginPage),
+            ft.Route(path=":rest*", component=LoginPage),
+        ],
+        manage_views=True,
+    )
+
+
+async def main(page: ft.Page):
+    """协程入口（flet 支持 async main）：凭据存储与登录态要先读出来，再渲染首帧
+
+    —— 否则已登录的用户会先闪一下登录页再跳进应用。
+    """
     page.title = APP_TITLE
     page.padding = 0                     # 默认 10 会顶开四周
     page.spacing = 0
@@ -53,9 +89,19 @@ def main(page: ft.Page):
         page.show_dialog(ft.SnackBar(content=ft.Text(text),
                                       duration=ft.Duration(seconds=4)))
 
+    await credentials.bind(page)         # 系统安全存储能不能用（不能就退回本机 JSON）
+    settings_state.load()                # 上次的偏好（参考音 A4 / 昵称 / 头像 / 服务器地址）
+    await accounts.load()                # 本机令牌 + 登录态：决定第一屏是登录页还是应用
     attach(page, on_message=show_message)
     page.render_views(App)               # manage_views=True 必须用 render_views
-    settings_state.load()                # 读取上次的偏好（参考音 A4）；读不到就用默认值
+
+    # 曲库在后台：先用本机缓存出内容（离线秒开），再后台拉一次新的。
+    # 失败只让歌谱页显示「离线」，不影响调音。
+    page.run_task(library.bootstrap, library_state)
+
+    # 已登录就在后台续一对新令牌（失败静默：断网/过期都不打断使用）
+    if session_state.signed_in():
+        page.run_task(accounts.keep_alive)
 
     # 本地调试：TUNER_AUTOSTART=1 启动后自动开麦
     if os.environ.get("TUNER_AUTOSTART"):

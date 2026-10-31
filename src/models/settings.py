@@ -18,13 +18,25 @@ from pathlib import Path
 
 import flet as ft
 
-from core.constants import A4_STANDARD, DEFAULT_AVATAR, DEFAULT_NICKNAME, NICKNAME_MAX, SETTINGS_FILE
+from core.constants import (
+    A4_STANDARD,
+    API_BASE_URL,
+    DEFAULT_AVATAR,
+    DEFAULT_NICKNAME,
+    LEGACY_API_BASE_URLS,
+    NICKNAME_MAX,
+    SETTINGS_FILE,
+)
 
 
-def _settings_dir() -> Path:
-    data_dir = os.environ.get("FLET_APP_STORAGE_DATA")
-    if data_dir:
-        return Path(data_dir)
+def data_dir() -> Path:
+    """应用数据目录（settings.json / accounts.json / session.json 都落这里）
+
+    账号服务也用它，所以是公开函数。
+    """
+    storage = os.environ.get("FLET_APP_STORAGE_DATA")
+    if storage:
+        return Path(storage)
     appdata = os.environ.get("APPDATA")
     if appdata:
         return Path(appdata) / "GuitarTuner"
@@ -38,6 +50,7 @@ class SettingsState:
     a4: float = A4_STANDARD           # 参考音，440 为标准音高
     nickname: str = DEFAULT_NICKNAME  # 「我的」页昵称
     avatar: str = DEFAULT_AVATAR      # 头像（先是一枚 emoji，换图片是后续的事）
+    server: str = API_BASE_URL        # 后端地址（手机跑就填电脑的局域网 IP）
 
     # 使用计数：都是真实累加，用来填「我的」页数据行（不写死假数据）
     sessions: int = 0                 # 点「开始调音」的次数
@@ -48,7 +61,7 @@ class SettingsState:
         """配置文件路径（第一次用到时才定下来，之后不再变）"""
         cached = getattr(self, "_path", None)
         if cached is None:
-            cached = _settings_dir() / SETTINGS_FILE
+            cached = data_dir() / SETTINGS_FILE
             self._path = cached       # 下划线字段：不触发通知
         return cached
 
@@ -67,6 +80,14 @@ class SettingsState:
         avatar = data.get("avatar")
         if isinstance(avatar, str) and avatar:
             self.avatar = avatar
+        server = data.get("server")
+        if isinstance(server, str) and server.strip():
+            stored = server.strip()
+            # 旧版本的默认地址按「用户没改过」处理：跟着新默认走（8000 上是别的网关，
+            # 只会回 502）。自定义地址（局域网 IP / 域名）一律尊重。
+            legacy = {url.rstrip("/") for url in LEGACY_API_BASE_URLS}
+            if stored.rstrip("/") not in legacy:
+                self.server = stored
         for key in ("sessions", "in_tune_hits"):
             value = data.get(key)
             if isinstance(value, (int, float)) and value >= 0:
@@ -85,6 +106,7 @@ class SettingsState:
                         "a4": self.a4,
                         "nickname": self.nickname,
                         "avatar": self.avatar,
+                        "server": self.server,
                         "sessions": self.sessions,
                         "in_tune_hits": self.in_tune_hits,
                         "first_run": self.first_run,
@@ -109,6 +131,22 @@ class SettingsState:
 
     def set_avatar(self, emoji: str):
         self.avatar = emoji or DEFAULT_AVATAR
+        self.save()
+
+    def set_server(self, url: str):
+        """改后端地址：空则回默认；补 http:// 前缀、去掉结尾斜杠（拼接时不出现 //）"""
+        text = (url or "").strip().rstrip("/")
+        if not text:
+            text = API_BASE_URL
+        elif "://" not in text:
+            text = f"http://{text}"
+        self.server = text
+        self.save()
+
+    def reset_profile(self):
+        """退出登录：昵称/头像回到默认（资料属于账号，不属于这台设备）"""
+        self.nickname = DEFAULT_NICKNAME
+        self.avatar = DEFAULT_AVATAR
         self.save()
 
     # --- 使用计数 ---

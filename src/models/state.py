@@ -72,6 +72,52 @@ class PitchState:
         self.in_tune = False
 
 
+@ft.observable
+class SessionState:
+    """登录态（只管「谁在用这个 app」，密码/账号表在 services/accounts.py）
+
+    单独一个 observable 是为了**订阅粒度**：根组件（app.py 的登录门）只订阅它，
+    换参考音、昵称这些偏好（SettingsState）就不会把整棵路由树重建。
+
+    它**不落盘**：session.json 的读写都在 services/accounts.py（本层只存裸状态）。
+    """
+
+    user: str = ""              # 已登录用户名（"" = 未登录）
+    guest: bool = False         # 游客身份：不登录也能用调音
+
+    def signed_in(self) -> bool:
+        return bool(self.user)
+
+    def open_app(self) -> bool:
+        """能不能直接进应用：登录过，或者选了「先逛逛」"""
+        return bool(self.user) or self.guest
+
+    def set(self, user: str = "", guest: bool = False):
+        self.user = user
+        self.guest = guest
+
+
+@ft.observable
+class LibraryState:
+    """曲库（后台服务的歌谱列表，落盘缓存见 services/library.py）
+
+    单独一个 observable：曲库拉回来后只有歌谱页需要重渲染，不该带着调音页一起重建。
+    ``songs`` 用 tuple —— list 的原地改动不触发通知（models.state 的约定）。
+    """
+
+    songs: tuple = ()           # tuple[library.Song, ...]（本层只存裸数据）
+    loading: bool = False       # 正在拉接口
+    error: str = ""             # 上次失败的原因（"" = 没事）
+    loaded: bool = False        # 已经有过数据（缓存或网络），用来区分「空曲库」和「还没加载」
+
+    def set_songs(self, songs: tuple, *, loaded: bool = True):
+        self.songs = songs
+        self.loaded = loaded
+        self.error = ""
+
+
 theme_state = ThemeState()
 tuner_state = TunerState()
 pitch_state = PitchState()
+session_state = SessionState()
+library_state = LibraryState()

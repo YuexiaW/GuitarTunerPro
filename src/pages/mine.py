@@ -13,6 +13,7 @@ import flet as ft
 
 from app.theme import (
     ACCENT,
+    BAD,
     CHIP_ROW_SPACING,
     COL_NARROW,
     COL_WIDE,
@@ -34,7 +35,8 @@ from core.constants import (
     ROUTE_TUNER,
 )
 from models.settings import SettingsState, settings_state
-from models.state import ThemeState, theme_state
+from models.state import SessionState, ThemeState, session_state, theme_state
+from services import accounts
 from services.tuner import go
 
 A4_COL = {"xs": 4}              # 参考音候选：对话框里每行 3 个
@@ -46,11 +48,11 @@ SHORTCUT_COL = {"xs": 3}        # 快捷入口：四等分
 @ft.component
 def MinePage():
     """零参入口（Router 用）"""
-    return _Mine(theme_state, settings_state)
+    return _Mine(theme_state, settings_state, session_state)
 
 
 @ft.component
-def _Mine(theme: ThemeState, settings: SettingsState):
+def _Mine(theme: ThemeState, settings: SettingsState, session: SessionState):
     p = palette_of(theme.name)
     page = ft.context.page
 
@@ -79,7 +81,7 @@ def _Mine(theme: ThemeState, settings: SettingsState):
                         controls=[
                             _shortcuts(p, settings, page),
                             _tip(p, page),
-                            _settings(p, settings, page),
+                            _settings(p, settings, session, page),
                         ],
                     )),
                 ],
@@ -257,10 +259,17 @@ def _tip(p: dict, page) -> ft.Container:
 # ============================================================
 # 设置列表：行间细线 + 右箭头
 # ============================================================
-def _settings(p: dict, settings: SettingsState, page) -> ft.Container:
+def _settings(p: dict, settings: SettingsState, session: SessionState, page) -> ft.Container:
+    async def on_account_click(e):
+        await _account_action(page, p, session, settings)
+
     rows = [
+        _row(p, ft.Icons.ACCOUNT_CIRCLE_OUTLINED, "账号", _account_label(session),
+             on_click=on_account_click),
         _row(p, ft.Icons.GRAPHIC_EQ_ROUNDED, "参考音 A4", f"{settings.a4:g} Hz",
              on_click=lambda e: _pick_a4(page, p, settings)),
+        _row(p, ft.Icons.DNS_OUTLINED, "服务器", _host_label(settings.server),
+             on_click=lambda e: _edit_server(page, p, settings)),
         _row(p, ft.Icons.LINK_ROUNDED, "项目地址", "GitHub", on_click=_open_repo),
         _row(p, ft.Icons.NEW_RELEASES_ROUNDED, "版本", f"v{APP_VERSION}"),
     ]
@@ -313,8 +322,10 @@ def _edit_nickname(page, p: dict, settings: SettingsState):
         autofocus=True,
         text_size=14,
         dense=True,
-        border_radius=ft.BorderRadius.all(12),
-        border_color=p["chip_border"],
+        border=ft.OutlineInputBorder(
+            side=ft.BorderSide(1, p["chip_border"]),
+            border_radius=ft.BorderRadius.all(12),
+        ),
         bgcolor=p["chip_bg"],
         on_submit=lambda e: _save_nickname(page, settings, field.value),
     )
@@ -335,6 +346,54 @@ def _edit_nickname(page, p: dict, settings: SettingsState):
 
 def _save_nickname(page, settings: SettingsState, value: str):
     settings.set_nickname(value)        # 空值会被退回默认昵称
+    page.pop_dialog()
+
+
+def _host_label(url: str) -> str:
+    """服务器行右侧的值：去掉协议头，太长就截断（完整地址在对话框里看）"""
+    host = (url or "").replace("http://", "").replace("https://", "").rstrip("/")
+    return host if len(host) <= 24 else f"{host[:22]}…"
+
+
+def _edit_server(page, p: dict, settings: SettingsState):
+    """改后端地址：默认连本机 8000，手机跑就填电脑的局域网 IP"""
+    field = ft.TextField(
+        value=settings.server,
+        hint_text="http://192.168.1.10:8000",
+        text_size=14,
+        dense=True,
+        border=ft.OutlineInputBorder(
+            side=ft.BorderSide(1, p["chip_border"]),
+            border_radius=ft.BorderRadius.all(12),
+        ),
+        bgcolor=p["chip_bg"],
+        on_submit=lambda e: _save_server(page, settings, field.value),
+    )
+
+    def save(e=None):
+        _save_server(page, settings, field.value)
+
+    page.show_dialog(ft.AlertDialog(
+        title=ft.Text("服务器地址", size=16),
+        content=ft.Column(
+            spacing=10, tight=True,
+            controls=[
+                field,
+                ft.Text("登录/注册连的就是这台服务器。手机上跑要填电脑的局域网地址"
+                        "（如 http://192.168.1.10:8000），留空回默认。",
+                        size=11, color=p["text_faint"]),
+            ],
+        ),
+        actions=[
+            ft.TextButton("取消", on_click=lambda e: page.pop_dialog()),
+            ft.Button("保存", on_click=save),
+        ],
+        actions_alignment=ft.MainAxisAlignment.END,
+    ))
+
+
+def _save_server(page, settings: SettingsState, value: str):
+    settings.set_server(value)          # 空值/缺协议头都在 set_server 里归一化
     page.pop_dialog()
 
 
@@ -406,6 +465,44 @@ def _pick_a4(page, p: dict, settings: SettingsState):
             ],
         ),
         actions=[ft.TextButton("取消", on_click=lambda e: page.pop_dialog())],
+        actions_alignment=ft.MainAxisAlignment.END,
+    ))
+
+
+# ============================================================
+# 账号：状态行 / 退出登录 / 去登录
+# ============================================================
+def _account_label(session: SessionState) -> str:
+    """账号行右侧的值：登录了显示用户名，游客显示「游客」"""
+    if session.signed_in():
+        return session.user
+    return "游客" if session.guest else "未登录"
+
+
+async def _account_action(page, p: dict, session: SessionState, settings: SettingsState):
+    """点账号行：登录过 → 问一句再退出；游客 → 回登录页
+
+    退出/去登录都不跳路由：改的是登录态，根组件（app.py 的 _Root）自己把整棵树换成
+    登录页；登录成功再换回来。全程不往 View 栈里塞东西，返回手势不会退到登录屏。
+    """
+    if not session.signed_in():
+        await accounts.back_to_login()   # 只清游客身份 → 根组件换成登录页
+        return
+
+    async def confirm(e=None):
+        page.pop_dialog()
+        await accounts.sign_out()        # 登录态 + 昵称/头像一起回默认
+
+    page.show_dialog(ft.AlertDialog(
+        title=ft.Text("退出登录", size=16),
+        content=ft.Text(
+            "退出后要重新登录才能同步账号资料；调音与歌谱不受影响。",
+            size=13, color=p["text_dim"],
+        ),
+        actions=[
+            ft.TextButton("取消", on_click=lambda e: page.pop_dialog()),
+            ft.Button("退出", bgcolor=BAD, color=ft.Colors.WHITE, on_click=confirm),
+        ],
         actions_alignment=ft.MainAxisAlignment.END,
     ))
 

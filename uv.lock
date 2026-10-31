@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.12.*"
 resolution-markers = [
     "platform_machine != 'ARM64' or sys_platform != 'win32'",
@@ -267,6 +267,18 @@ test = [
 ]
 
 [[package]]
+name = "flet-audio"
+version = "1.0.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "flet" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/39/b7/80d08109fcabffd03bf87ce9a54135ba9a765a5dde8749b1ea8c4605b965/flet_audio-1.0.4.tar.gz", hash = "sha256:432cef58fe56b836a334dfdba3f53ae548d6d308af783878e26189e7def67fa3", size = 11719, upload-time = "2026-10-08T22:25:21.184Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e7/b6/cd3545f2c5e410cb9678c7b04a9e3b4fe480627c4a7eb49c12ee12b83fe3/flet_audio-1.0.4-py3-none-any.whl", hash = "sha256:f01b2616effb8ea56ca5fe9e6abce07ab53e1b9ae5a0004817fc72623178a0b3", size = 13495, upload-time = "2026-10-08T22:25:20.173Z" },
+]
+
+[[package]]
 name = "flet-audio-recorder"
 version = "1.0.4"
 source = { registry = "https://pypi.org/simple" }
@@ -324,6 +336,18 @@ wheels = [
 ]
 
 [[package]]
+name = "flet-secure-storage"
+version = "1.0.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "flet" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ff/80/2a88d2ce58e425fda1bbe743daa2aab34d98adae69dde8f1a767e8cdd9ff/flet_secure_storage-1.0.4.tar.gz", hash = "sha256:77240d9a2f8d529d8bb50fffc1494ac1b7cad68d6c7517ebd6741d6ad59116d7", size = 15977, upload-time = "2026-10-08T22:25:53.044Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/47/74/f324dd2b6af478b9d6960fdfdd34c7a192fc30653ef83c97f55bf8d44071/flet_secure_storage-1.0.4-py3-none-any.whl", hash = "sha256:55db99b025ffaa9d811ab2c12cf4b689297ac47b48fcbccc0eeff615db9dfd72", size = 16669, upload-time = "2026-10-08T22:25:52.047Z" },
+]
+
+[[package]]
 name = "flet-web"
 version = "1.0.4"
 source = { registry = "https://pypi.org/simple" }
@@ -358,11 +382,14 @@ wheels = [
 
 [[package]]
 name = "guitartuner"
-version = "0.1.3"
+version = "0.1.4"
 source = { virtual = "." }
 dependencies = [
     { name = "flet" },
+    { name = "flet-audio" },
     { name = "flet-audio-recorder" },
+    { name = "flet-secure-storage" },
+    { name = "httpx" },
     { name = "numpy" },
 ]
 
@@ -384,7 +411,10 @@ dev = [
 requires-dist = [
     { name = "audioflux", marker = "extra == 'desktop'", specifier = ">=0.1.9" },
     { name = "flet", specifier = ">=1.0.4" },
+    { name = "flet-audio", specifier = ">=1.0.4" },
     { name = "flet-audio-recorder", specifier = ">=1.0.4" },
+    { name = "flet-secure-storage", specifier = ">=1.0.4" },
+    { name = "httpx", specifier = ">=0.28" },
     { name = "numpy", specifier = ">=2.2.6" },
 ]
 provides-extras = ["desktop"]
@@ -1057,12 +1087,12 @@ wheels = [
 
 [package.optional-dependencies]
 standard = [
-    { name = "httptools", marker = "platform_machine != 'ARM64' or sys_platform != 'win32'" },
-    { name = "python-dotenv", marker = "platform_machine != 'ARM64' or sys_platform != 'win32'" },
-    { name = "pyyaml", marker = "platform_machine != 'ARM64' or sys_platform != 'win32'" },
+    { name = "httptools" },
+    { name = "python-dotenv" },
+    { name = "pyyaml" },
     { name = "uvloop", marker = "platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32'" },
-    { name = "watchfiles", marker = "platform_machine != 'ARM64' or sys_platform != 'win32'" },
-    { name = "websockets", marker = "platform_machine != 'ARM64' or sys_platform != 'win32'" },
+    { name = "watchfiles" },
+    { name = "websockets" },
 ]
 
 [[package]]
@@ -1105,7 +1135,7 @@ name = "watchfiles"
 version = "1.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "anyio", marker = "platform_machine != 'ARM64' or sys_platform != 'win32'" },
+    { name = "anyio" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/cd/41/5e1a4bb12aac5f1493fa1bdc11154eca3b258ca4eba65d39c473fe19d8e9/watchfiles-1.2.0.tar.gz", hash = "sha256:c995fba777f1ea992f090f9236e9284cf7a5d1a0130dd5a3d82c598cacd76838", size = 108252, upload-time = "2026-05-18T04:32:04.251Z" }
 wheels = [
