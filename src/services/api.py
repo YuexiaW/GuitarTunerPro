@@ -22,10 +22,18 @@
 from __future__ import annotations
 
 import asyncio
+import math
 
 import httpx
 
-from core.constants import API_AUTH_PREFIX, API_BASE_URL, API_SCORE_PREFIX, API_TIMEOUT
+from core.constants import (
+    API_AUTH_PREFIX,
+    API_BASE_URL,
+    API_SCORE_PREFIX,
+    API_TIMEOUT,
+    API_TUNER_PREFIX,
+    API_TUNER_TIMEOUT,
+)
 from models.settings import settings_state
 
 #: 令牌失效的业务码（服务端 auth exceptions）：40111 过期 / 40112 无效
@@ -131,18 +139,52 @@ async def song(score_id: str) -> dict:
     return await _request("GET", f"/songs/{score_id}", prefix=API_SCORE_PREFIX)
 
 
+async def analyze_pitch(frame: bytes, sample_rate: int = 16000) -> dict:
+    """上传一帧 PCM16 给服务端测基频（``POST /v1/tuner/analyze``，公开接口）。
+
+    服务端只返回平滑前的原始基频 ``frequency``（静音为 ``None``），
+    轨迹平滑、最近琴弦与音分换算仍在客户端完成。
+    """
+    data = await _request(
+        "POST",
+        "/analyze",
+        prefix=API_TUNER_PREFIX,
+        params={"sample_rate": sample_rate},
+        content=frame,
+        timeout=API_TUNER_TIMEOUT,
+    )
+    if "frequency" not in data:
+        raise ApiError("调音接口返回格式不正确")
+    raw = data.get("frequency")
+    try:
+        frequency = None if raw is None else float(raw)
+    except (TypeError, ValueError):
+        raise ApiError("调音接口返回了无效的频率") from None
+    if frequency is not None and (not math.isfinite(frequency) or frequency <= 0):
+        raise ApiError("调音接口返回了无效的频率")
+    return {"frequency": frequency, "algorithm": str(data.get("algorithm") or "")}
+
+
 # ============================================================
 # 内部：一次请求 = 拼地址 + 拆信封
 # ============================================================
 async def _request(method: str, path: str, *, json: dict | None = None,
                    token: str | None = None, prefix: str = API_AUTH_PREFIX,
-                   params: dict | None = None) -> dict:
+                   params: dict | None = None, content: bytes | None = None,
+                   timeout: float | None = None) -> dict:
     url = f"{base_url()}{prefix}{path}"
-    headers = {"Authorization": f"Bearer {token}"} if token else None
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    if content is not None:
+        headers["Content-Type"] = "application/octet-stream"
+    request_kwargs: dict = {"headers": headers or None, "params": params}
+    if json is not None:
+        request_kwargs["json"] = json
+    if content is not None:
+        request_kwargs["content"] = content
+    if timeout is not None:
+        request_kwargs["timeout"] = timeout
     try:
-        response = await _get_client().request(
-            method, url, json=json, headers=headers, params=params
-        )
+        response = await _get_client().request(method, url, **request_kwargs)
     except httpx.TimeoutException:
         raise ApiError("服务器没有响应，检查网络或「我的 → 服务器」地址") from None
     except httpx.HTTPError:
@@ -168,6 +210,7 @@ async def _request(method: str, path: str, *, json: dict | None = None,
 __all__ = [
     "ApiError",
     "TOKEN_INVALID_CODES",
+    "analyze_pitch",
     "base_url",
     "configure",
     "login",

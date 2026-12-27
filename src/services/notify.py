@@ -5,6 +5,11 @@
   - 安卓/iOS：没有 winsound，用 flet-audio 扩展的 Audio 服务，在 bind(page) 时挂到页面上
 
 两条路都不阻塞逐帧检测这条热路径，也都整段静默失败 —— 放不出声绝不影响调音。
+
+移动端提示音必须用 MIX_WITH_OTHERS（Android 上对应 AUDIOFOCUS_NONE）：
+如果使用默认的 DUCK_OTHERS，提示音会申请音频焦点，录音插件 record 默认把
+「焦点丢失」当作暂停录音（AudioInterruptionMode.pause），而且不会自动恢复。
+表现就是：第一根弦调准、响过提示音后，后面的琴弦全部无法识别。
 """
 
 import time
@@ -31,6 +36,13 @@ _page = None                        # 挂播放器用的页面（只有移动端
 _player = None                      # flet_audio.Audio 实例
 
 
+def _audio_context():
+    """移动端提示音的音频上下文：只混音、不抢焦点，避免把正在进行的录音暂停。"""
+    if flet_audio is None:
+        return None
+    return flet_audio.AudioContext(focus=flet_audio.AudioFocus.MIX_WITH_OTHERS)
+
+
 def bind(page):
     """把移动端播放器挂到页面上。桌面有 winsound 就什么都不用做。
 
@@ -42,7 +54,8 @@ def bind(page):
     if winsound is not None or flet_audio is None or _player is not None:
         return
     try:
-        _player = flet_audio.Audio(src=CHIME.name)   # 相对 assets 目录，随包发到设备
+        # 相对 assets 目录，随包发到设备；不申请音频焦点，避免暂停录音
+        _player = flet_audio.Audio(src=CHIME.name, context=_audio_context())
         if not any(s is _player for s in page.services):
             page.services.append(_player)
         _page = page

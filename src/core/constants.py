@@ -9,7 +9,7 @@ import tempfile
 # --- 应用信息 ---
 APP_TITLE = "🎸 吉他调音器"
 APP_NAME = "吉他调音器"
-APP_VERSION = "0.1.6"                     # 跟 tag/pyproject 对齐
+APP_VERSION = "0.1.7"                     # 跟 tag/pyproject 对齐
 APP_REPO = "https://github.com/YuexiaW/GuitarTunerPro"
 HELP_TEXT = ("拨动单根弦、靠近麦克风；指针停在中间绿区（±5 音分）就是准了。"
              "自动识别模式不用选弦；点内容区那排弦钮可认准一根弦（切到精准识别）。")
@@ -51,7 +51,9 @@ API_BASE_URL = "http://127.0.0.1:9000"
 LEGACY_API_BASE_URLS = ("http://127.0.0.1:8000",)
 API_AUTH_PREFIX = "/v1/app/auth"     # 客户端账号路由（与服务端 app.modules.app_user 对应）
 API_SCORE_PREFIX = "/v1/score"       # 曲库路由（公开只读：游客也能看谱）
+API_TUNER_PREFIX = "/v1/tuner"       # 调音分析路由（公开：上传一帧 PCM，返回基频）
 API_TIMEOUT = 10.0                   # 秒：登录/注册都很快，超过这个数就是连不上
+API_TUNER_TIMEOUT = 2.5              # 秒：逐帧调音要低延迟，超时就回退本地识别
 
 # --- 采集参数 ---
 SAMPLE_RATE = 16000      # 16kHz 足以覆盖吉他最高弦 E4 (329Hz) 及其泛音，且计算延迟更低

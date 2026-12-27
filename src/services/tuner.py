@@ -5,7 +5,9 @@ main() 里 attach(page) 一次；之后组件把 start_capture / stop_capture / 
 采集在 services/recorder.py。
 """
 
+import asyncio
 import time
+from contextlib import suppress
 
 import flet as ft
 
@@ -15,19 +17,21 @@ from core.pitch import GUITAR_STRINGS, PitchAnalyzer, nearest_string
 from core.tracker import PitchTracker
 from models.settings import settings_state
 from models.state import metronome_state, pitch_state, tuner_state
-from services import metronome, notify
+from services import api, metronome, notify
 from services.recorder import PERMISSION_DENIED, RecorderService
 
 _analyzer: PitchAnalyzer | None = None
 _tracker: PitchTracker | None = None
 _recorder: RecorderService | None = None
 _message = None                      # 由 attach 注入的提示回调（顶部 Toast：text, kind, **kw）
+_frame_queue: asyncio.Queue[bytes] | None = None
+_analysis_task: asyncio.Task | None = None
 
 
 def attach(page: ft.Page, on_message):
     """在 main() 里调用一次：建立检测器、轨迹跟踪器与采集服务"""
     global _analyzer, _tracker, _recorder, _message
-    _analyzer = PitchAnalyzer(SAMPLE_RATE)
+    _analyzer = None                 # 本地识别只在服务端不可用时懒加载
     _tracker = PitchTracker()
     _message = on_message
     notify.bind(page)                # 移动端挂 flet-audio 播放器（桌面用 winsound，不需要）
@@ -70,11 +74,19 @@ async def start_capture():
         _message(f"无法打开麦克风！{result}", "error")
         return
     _message("正在监听音频…", "success", title="麦克风已开启")
+    _start_analysis()
     settings_state.add_session()     # 计数：这次开始调音记一笔（「我的」页数据行）
 
 
 async def stop_capture():
+    global _analysis_task, _frame_queue
     await _recorder.stop()
+    task, _analysis_task = _analysis_task, None
+    if task is not None:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+    _frame_queue = None              # 丢掉还没送出的旧帧，下次开始重新来
     _tracker.reset()                 # 丢掉轨迹，下次开始调音从头跟踪
     tuner_state.detected = None
     pitch_state.reset()
@@ -97,7 +109,75 @@ def go(page, route: str, current: str | None = None):
 
 # ---------- 内部：一帧 PCM16 → 状态 ----------
 def _on_frame(frame: bytes):
+    """采集回调：只把帧交给异步分析队列，不在录音热路径上等网络返回。"""
+    queue = _frame_queue
+    if queue is None or not tuner_state.running:
+        return
+    if queue.full():                # 网络慢时不积压旧声音，永远分析最新的一帧
+        try:
+            queue.get_nowait()
+        except asyncio.QueueEmpty:
+            pass
+    try:
+        queue.put_nowait(frame)
+    except asyncio.QueueFull:
+        pass
+
+
+def _start_analysis():
+    """开始采集后启动唯一的分析 worker；它负责调服务器并在失败时回退本地。"""
+    global _frame_queue, _analysis_task
+    _frame_queue = asyncio.Queue(maxsize=1)
+    _analysis_task = asyncio.create_task(_analysis_loop())
+
+
+async def _analysis_loop():
+    """逐帧请求服务端识别；服务端不可用时本次采集切换到本地识别并提示一次。"""
+    queue = _frame_queue
+    remote = True
+    while tuner_state.running and queue is not None:
+        frame = await queue.get()
+        try:
+            if remote:
+                try:
+                    result = await api.analyze_pitch(frame, sample_rate=SAMPLE_RATE)
+                except api.ApiError as ex:
+                    remote = False
+                    if DEBUG:
+                        print(f"[net] 服务端调音不可用，回退本地：{ex.message}", flush=True)
+                    if _message is not None:
+                        _message(f"服务器调音不可用，已切换为本地识别（{ex.message}）", "warn")
+                    raw = _analyze_locally(frame)
+                else:
+                    raw = result["frequency"]
+                    if DEBUG:
+                        print(f"[net] {result.get('algorithm', '')} → {raw}", flush=True)
+            else:
+                raw = _analyze_locally(frame)
+        except asyncio.CancelledError:
+            raise
+        except Exception as ex:      # noqa: BLE001 —— 分析任务不能静默死掉，至少让用户看见
+            if DEBUG:
+                print(f"[net] 分析失败：{type(ex).__name__}: {ex}", flush=True)
+            if _message is not None:
+                _message(f"调音分析失败：{type(ex).__name__}: {ex}", "error")
+            return
+        if not tuner_state.running:
+            return
+        _apply_raw(raw)
+
+
+def _analyze_locally(frame: bytes) -> float | None:
+    """服务端不可用时的兜底：桌面用 PitchYIN，安卓/iOS 用 numpy 自相关。"""
+    global _analyzer
+    if _analyzer is None:
+        _analyzer = PitchAnalyzer(SAMPLE_RATE)
     _rms, raw = _analyzer.analyze(frame)
+    return raw
+
+
+def _apply_raw(raw):
+    """原始基频 → 平滑 → 弦/音分 → 调音状态（本地/服务端共用同一条后处理）。"""
     freq = _tracker.update(raw)      # HMM 平滑：抹掉抖动与单帧八度毛刺（None 表示还没读数）
     if freq is None:                 # 静音/无效帧：界面保持上一屏不动
         return
