@@ -70,14 +70,15 @@ class FakeScoreServer:
 
 
 @pytest.fixture()
-def env(tmp_path, monkeypatch):
-    """数据目录 → tmp_path；接口层 → 假服务器（每个用例独立）"""
-    monkeypatch.setenv("FLET_APP_STORAGE_DATA", str(tmp_path))
+def env(tmp_path):
+    """接口层 → 假服务器；缓存目录 → tmp_path（songbook.json 是独立文件）"""
     from services import api, library
 
     server = FakeScoreServer()
     api.configure(transport=server.transport(), base_url=BASE)
+    library.configure(tmp_path)          # 对应 main() 里注入的 StoragePaths 目录
     yield server, library, tmp_path
+    library.configure(None)
     api.configure(transport=None, base_url=None)
 
 
@@ -138,7 +139,7 @@ async def test_refresh_updates_state_and_writes_cache(env):
     assert state.loaded is True
     assert [s.title for s in state.songs] == ["水星记", "后来"]
     assert server.calls == ["/v1/score/songs"]
-    cache = json.loads((data_dir / library.CACHE_FILE).read_text("utf-8"))
+    cache = json.loads((data_dir / library.CACHE_FILE).read_text(encoding="utf-8"))
     assert cache["total"] == 2
 
 

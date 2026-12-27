@@ -8,10 +8,10 @@ authors = [
     { name = "Flet developer", email = "you@example.com" }
 ]
 dependencies = [
-    "flet>=1.0.4",
-    "flet-audio>=1.0.4",
-    "flet-audio-recorder>=1.0.4",
-    "flet-secure-storage>=1.0.4",
+    "flet>=1.2.1",
+    "flet-audio>=1.2.1",
+    "flet-audio-recorder>=1.2.1",
+    "flet-secure-storage>=1.2.1",
     "httpx>=0.28",
     "numpy>=2.2.6",
 ]
@@ -24,12 +24,12 @@ desktop = [
 
 [dependency-groups]
 dev = [
-    "flet-cli>=1.0.4",
-    "flet-desktop>=1.0.4",
-    "flet-web>=1.0.4",
+    "flet-cli>=1.2.1",
+    "flet-desktop>=1.2.1",
+    "flet-web>=1.2.1",
     # Integration testing with `flet test` / pytest. The `test` extra brings in
     # pytest, pytest-asyncio and the screenshot-comparison dependencies.
-    "flet[test]>=1.0.4",
+    "flet[test]>=1.2.1",
     # 仅 Windows 桌面开发需要：audioflux 是桌面音频引擎，CI(Linux)与移动端都用不到
     # （安卓没有 audioflux 二进制，运行时走纯 numpy 回退）
     "audioflux>=0.1.9; sys_platform == 'win32'",

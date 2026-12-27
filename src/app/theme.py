@@ -39,6 +39,7 @@ PALETTES = {
         avatar_bg=ft.Colors.with_opacity(0.30, _BLACK),      # 头像内圈（平铺，不模糊）
         surface="#161B22",                                   # 实心卡片底（不透明，不是毛玻璃）
         surface_border=ft.Colors.with_opacity(0.10, _WHITE),
+        hero_gradient=["#102A24", "#0E1C2B", "#15172B"],    # 调音首页读数卡的墨绿→深蓝渐变
         track_bg=ft.Colors.with_opacity(0.16, _WHITE),      # 偏差条轨道
         stop_bg=ft.Colors.with_opacity(0.18, _WHITE),
         stop_fg=_WHITE,
@@ -65,6 +66,7 @@ PALETTES = {
         avatar_bg=ft.Colors.with_opacity(0.55, _WHITE),
         surface=_WHITE,                                      # 参考图里的白卡
         surface_border=ft.Colors.with_opacity(0.08, _BLACK),
+        hero_gradient=["#FFFFFF", "#F1FBF6", "#EEF4FF"],    # 浅色主题：白→淡薄荷→淡蓝
         track_bg=ft.Colors.with_opacity(0.10, _BLACK),
         stop_bg=ft.Colors.with_opacity(0.06, _BLACK),
         stop_fg="#1A1A1A",
@@ -75,6 +77,13 @@ PALETTES = {
 # 尺寸 / 行为常量（用户说「再大一点 / 改回去」时一行能改）
 # ============================================================
 BOTTOM_RESERVE = 130          # 底部悬浮层预留高度：内容滚到底不被玻璃导航条压住
+
+# 桌面端默认窗口：按一加 12 的手机竖屏比例展示（逻辑视口约 412×905 dp，物理 1440×3168 @ DPR 3.5）。
+# Flet 的宽高是含标题栏/边框的外框；本机可用逻辑高度约 889，所以等比缩成外框 389×865，
+# 实际页面客户区约 377×830，既保留一加 12 的 19.8:9 比例，又不会把底部导航挤出屏幕。
+# 只设初始值，用户仍可自由拉伸/最大化；真实手机、平板仍按系统全屏。
+PHONE_PREVIEW_WIDTH = 389
+PHONE_PREVIEW_HEIGHT = 865
 
 METER_RANGE = 50.0            # 偏差条量程 ±50 音分
 METER_SIDE_PADDING = 24       # 表盘左右留白：刻度两端别贴着内容区边缘

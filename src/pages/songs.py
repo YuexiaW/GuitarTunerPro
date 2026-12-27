@@ -36,10 +36,12 @@ CARD_ASPECT = 0.62         # 卡片宽高比（封面 + 标题 + 一行信息）
 GRID_TOP_OFFSET = 250      # 网格可用高度 = 窗口高 - 这个值（顶栏 + 表头 + 底部导航预留）
 GRID_MAX_HEIGHT = 1500     # 网格高度上限：大屏别拉成一根面条
 COVER_CACHE_W = 240        # 封面解码宽度
-PAGE_CACHE_W = 1400        # 阅读页解码宽度（2480 的原图降到这个屏幕上看足够清楚）
+PAGE_CACHE_W = 1400        # 阅读页解码宽度上限（实际按纸宽 2 倍取，见 _reader）
 PAPER_ASPECT = 1 / 1.414   # 纸的宽高比（A4 竖版；用户这 406 页全是 2480x3507）
-# 看谱的「纸」撑满内容区宽度（谱子够大才看得清）→ A4 竖版会比屏幕高，下半页靠滚动看。
-# 想改成「一屏看整页」，把 _reader 里的 paper_w 换成按可用高度反推即可。
+# 看谱时纸外面占掉的高度：顶栏 + 底部导航 + 歌名栏 + 页码 + 提示 + 间距（手机实测约 190）
+READER_CHROME_H = 200
+# 看谱的「纸」按**可用高度**反推宽度：一屏看整整一页（手机上不再出现下半页被裁），
+# 细节靠双指/滚轮放大到 6 倍。注释里那句「想改成一屏看整页」就是这么做的。
 
 PAPER = "#FFFFFF"
 NIGHT_BG = "#0F1115"       # 夜间反色后「纸」变黑，容器底色跟着用主题暗色（图是 A4 比例、铺满整张纸，所以看不出拼接）
@@ -57,23 +59,37 @@ def _Songs(theme: ThemeState, library: LibraryState):
     page = ft.context.page
     lib_all = library.songs
 
-    query, set_query = ft.use_state("")
-    current, set_current = ft.use_state(None)      # 选中的歌（曲谱 id）；None = 列表态
+    query, set_query = ft.use_state("")            # 本地过滤词（即时过滤已加载的）
+    current, set_current = ft.use_state("")        # 点开的歌 id；空 = 列表态
     index, set_index = ft.use_state(0)             # 当前页号
 
-    song = lib.song_of(lib_all, current) if current else None
+    def open_song(key: str):
+        """点封面：先切到「正在打开」，详情到了再渲染阅读页"""
+        set_index(0)
+        set_current(key)
+        page.run_task(lib.open_song, library, key)
 
-    if song is None:
-        # 还没有任何数据：首次加载中 / 加载失败（后台没起、地址填错）
-        if not lib_all:
-            if library.loading or (not library.loaded and not library.error):
-                return _loading(p)
-            if library.error:
-                return _offline(p, page, library)
-        shown = lib.search(lib_all, query)
-        return _list(p, page, lib_all, shown, query, set_query, library,
-                     on_open=lambda key: (set_index(0), set_current(key)))
-    return _reader(p, page, song, index, set_index, on_back=lambda: set_current(None))
+    def back():
+        set_current("")
+        library.clear_detail()
+
+    if current:
+        if library.detail_key != current or library.detail_loading:
+            return _detail_loading(p)
+        if library.detail_error:
+            return _detail_error(p, library, on_back=back)
+        return _reader(p, page, lib.song_of(lib_all, current), library.detail_pages,
+                       index, set_index, on_back=back)
+
+    # 还没有任何数据：首次加载中 / 加载失败（后台没起、地址填错）
+    if not lib_all:
+        if library.loading or (not library.loaded and not library.error):
+            return _loading(p)
+        if library.error:
+            return _offline(p, page, library)
+
+    shown = lib.search(lib_all, query)
+    return _list(p, page, lib_all, shown, query, set_query, library, on_open=open_song)
 
 
 # ============================================================
@@ -125,6 +141,49 @@ def _offline(p: dict, page, library: LibraryState) -> ft.Container:
     )
 
 
+def _detail_loading(p: dict) -> ft.Container:
+    """点开了某首、详情还在路上（约 0.5KB，通常一闪而过）"""
+    return ft.Container(
+        **card(p, 20, padding=(28, 32)),
+        alignment=ft.Alignment(0, 0),
+        content=ft.Column(
+            spacing=12, tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[
+                ft.ProgressRing(width=26, height=26, stroke_width=3, color=ACCENT),
+                ft.Text("正在打开这首…", size=13, color=p["text_dim"]),
+            ],
+        ),
+    )
+
+
+def _detail_error(p: dict, library: LibraryState, on_back) -> ft.Container:
+    """详情拉不到（下架 / 断网）：给原因 + 回列表"""
+    return ft.Container(
+        **card(p, 20, padding=(28, 24)),
+        alignment=ft.Alignment(0, 0),
+        content=ft.Column(
+            spacing=10, tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[
+                ft.Icon(ft.Icons.ERROR_OUTLINE_ROUNDED, size=34, color=p["text_faint"]),
+                ft.Text(library.detail_error or "打不开这首", size=13,
+                        color=p["text_dim"], text_align=ft.TextAlign.CENTER),
+                ft.Container(
+                    padding=ft.Padding.symmetric(vertical=8, horizontal=18),
+                    border_radius=ft.BorderRadius.all(12),
+                    bgcolor=p["sel_bg"],
+                    border=ft.Border.all(1, p["sel_border"]),
+                    ink=True,
+                    on_click=lambda e: on_back(),
+                    content=ft.Text("返回列表", size=12, weight=ft.FontWeight.W_600,
+                                    color=p["sel_text"]),
+                ),
+            ],
+        ),
+    )
+
+
 # ============================================================
 # 列表态：表头（标题 + 计数 + 搜索）+ 封面网格
 # ============================================================
@@ -135,18 +194,22 @@ def _list(p: dict, page, lib_all, shown, query, set_query, library, on_open) -> 
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
         controls=[
             _header(p, page, lib_all, shown, query, set_query, library),
-            _grid(p, page, shown, on_open) if shown else _empty(p, query, lib_all),
+            _grid(p, page, shown, on_open, library) if shown else _empty(p, query, lib_all),
         ],
     )
     return ft.Container(alignment=ft.Alignment(0, -1), content=body)
 
 
 def _header(p: dict, page, lib_all, shown, query, set_query, library) -> ft.Control:
+    loaded = len(lib_all)
+    if library.loading and loaded:
+        hint = "加载中…"                      # 翻页/搜索中：状态栏直接说清楚
+    else:
+        hint = "已全部加载" if not library.has_more() else "滚到底继续加载"
     lines = [
         ft.Text("歌谱", size=20, weight=ft.FontWeight.W_600, color=p["text"]),
         ft.Text(
-            f"{len(shown)} / {len(lib_all)} 首 · 共 {lib.total_pages(lib_all)} 页"
-            "　·　点封面看谱",
+            f"{len(shown)} / {loaded} 首 · 曲库共 {library.total} 首　·　{hint}",
             size=11, color=p["text_faint"],
         ),
     ]
@@ -155,8 +218,9 @@ def _header(p: dict, page, lib_all, shown, query, set_query, library) -> ft.Cont
     title = ft.Column(spacing=2, tight=True, controls=lines)
     field = ft.TextField(
         value=query,
-        on_change=lambda e: set_query(e.control.value),
-        hint_text="搜索歌名或序号（如「水星」「104」）",
+        on_change=lambda e: set_query(e.control.value),       # 即时过滤已加载的
+        on_submit=lambda e: page.run_task(lib.refresh, library, e.control.value),  # 回车查全库
+        hint_text="搜索歌名或序号（回车查全库，输入即时过滤已加载的）",
         prefix_icon=ft.Icons.SEARCH_ROUNDED,
         text_size=13,
         dense=True,
@@ -178,8 +242,14 @@ def _header(p: dict, page, lib_all, shown, query, set_query, library) -> ft.Cont
     )
 
 
-def _grid(p: dict, page, shown, on_open) -> ft.GridView:
+def _grid(p: dict, page, shown, on_open, library) -> ft.GridView:
     h = min(GRID_MAX_HEIGHT, max(320.0, _window_h(page) - GRID_TOP_OFFSET))
+
+    def on_scroll(e):
+        """快滚到底就拉下一页；``load_more`` 内部有 loading 保护，重复触发无副作用"""
+        if e.max_scroll_extent and e.pixels >= e.max_scroll_extent - 200:
+            page.run_task(lib.load_more, library)
+
     return ft.GridView(
         width=content_width(page),
         height=h,
@@ -187,18 +257,20 @@ def _grid(p: dict, page, shown, on_open) -> ft.GridView:
         child_aspect_ratio=CARD_ASPECT,
         spacing=12,
         run_spacing=12,
+        on_scroll=on_scroll,
         controls=[_card(p, s, on_open) for s in shown],
     )
 
 
 def _card(p: dict, song: lib.Song, on_open) -> ft.Container:
-    cover = ft.Container(                                  # 白纸封面：圆角自带裁剪
+    # 封面底垫：图还在下载时是「纸」色（浅色白纸 / 深色主题垫暗色），不是刺眼的白块
+    cover = ft.Container(
         expand=True,
-        bgcolor=PAPER,
+        bgcolor=PAPER if not p["is_dark"] else p["surface"],
         border_radius=ft.BorderRadius.all(10),
         alignment=ft.Alignment(0, 0),
         content=ft.Image(
-            src=song.cover or song.pages[0],
+            src=song.cover or "",
             fit=ft.BoxFit.CONTAIN,
             cache_width=COVER_CACHE_W,
             filter_quality=ft.FilterQuality.MEDIUM,
@@ -214,7 +286,7 @@ def _card(p: dict, song: lib.Song, on_open) -> ft.Container:
                 bgcolor=p["sel_bg"],
                 content=ft.Text(f"#{song.number}", size=9, color=p["sel_text"]),
             ),
-            ft.Text(f"{len(song.pages)} 页", size=10, color=p["text_faint"]),
+            ft.Text(f"{song.page_count} 页", size=10, color=p["text_faint"]),
         ],
     )
     return ft.Container(
@@ -259,10 +331,22 @@ def _empty(p: dict, query: str, lib_all: tuple) -> ft.Container:
 # ============================================================
 # 看谱态：纸 + 翻页 + 缩放
 # ============================================================
-def _reader(p: dict, page, song: lib.Song, index: int, set_index, on_back) -> ft.Container:
-    # 撑满内容区宽度：谱子放大到能看清；高度按 A4 比例跟着长（比屏幕高就滚动看下半页）
-    paper_w = content_width(page)
+def _reader(p: dict, page, song: lib.Song | None, pages: tuple[str, ...],
+            index: int, set_index, on_back) -> ft.Container:
+    """看谱：``pages`` 来自详情接口（列表项本身不带 pages）"""
+    title = song.title if song else "曲谱"
+    number = song.number if song else 0
+
+    # 一屏看整整一页：宽度取「内容区宽度」与「按可用高度反推的宽度」的小者。
+    # 只按宽度撑满的话，A4 谱比屏幕高一截 —— 手机上就是下半页看不到；而且
+    # InteractiveViewer 会吃掉滚轮/拖动，用户也没法把纸往下滚，等于永远看不全。
+    avail_w = content_width(page)
+    avail_h = max(320.0, _window_h(page) - READER_CHROME_H)
+    paper_w = min(avail_w, avail_h * PAPER_ASPECT)
     paper_h = paper_w / PAPER_ASPECT
+    inner_w, inner_h = paper_w - 8, paper_h - 8           # 减掉纸内 padding(4)
+    # 解码宽度按纸宽 3 倍取（放大到 3 倍仍清晰），上限 PAGE_CACHE_W
+    cache_w = int(min(PAGE_CACHE_W, max(750.0, paper_w * 3)))
 
     # 谱面配色跟全局主题走：深色主题 → 反色（白纸变黑纸），浅色主题 → 白纸
     night = bool(p["is_dark"])
@@ -286,14 +370,18 @@ def _reader(p: dict, page, song: lib.Song, index: int, set_index, on_back) -> ft
                     scale_enabled=True,
                     content=ft.Image(
                         src=src,
+                        # 显式宽高：不给尺寸时 Image 按解码后的像素尺寸铺开（2480 派生的
+                        # 1400px 宽），比纸宽好几倍，纸 clip 掉 → 手机上看不全右下角
+                        width=inner_w,
+                        height=inner_h,
                         fit=ft.BoxFit.CONTAIN,
-                        cache_width=PAGE_CACHE_W,
+                        cache_width=cache_w,
                         filter_quality=ft.FilterQuality.HIGH,
                         **invert,
                     ),
                 ),
             )
-            for src in song.pages
+            for src in pages
         ],
     )
 
@@ -316,9 +404,9 @@ def _reader(p: dict, page, song: lib.Song, index: int, set_index, on_back) -> ft
     )
 
     # 页码和提示都放在纸**上面**：纸撑满宽度后会比屏幕高，放下面得滚到底才够得到
-    controls: list[ft.Control] = [_reader_bar(p, song, index, on_back)]
-    if len(song.pages) > 1:
-        controls.append(_page_chips(p, song, index, set_index))
+    controls: list[ft.Control] = [_reader_bar(p, title, number, pages, index, on_back)]
+    if len(pages) > 1:
+        controls.append(_page_chips(p, pages, index, set_index))
     controls.append(ft.Text(
         "滚轮/双指缩放看细节，左右滑或点页码翻页　·　谱面配色跟随主题",
         size=10, color=p["text_faint"], text_align=ft.TextAlign.CENTER,
@@ -334,7 +422,8 @@ def _reader(p: dict, page, song: lib.Song, index: int, set_index, on_back) -> ft
     return ft.Container(alignment=ft.Alignment(0, -1), content=body)
 
 
-def _reader_bar(p: dict, song: lib.Song, index: int, on_back) -> ft.Control:
+def _reader_bar(p: dict, title: str, number: int, pages: tuple[str, ...],
+                index: int, on_back) -> ft.Control:
     return ft.Container(
         **card(p, 18, padding=(8, 10)),
         content=ft.Row(
@@ -351,10 +440,10 @@ def _reader_bar(p: dict, song: lib.Song, index: int, on_back) -> ft.Control:
                 ft.Column(
                     spacing=1, tight=True, expand=True,
                     controls=[
-                        ft.Text(song.title, size=15, weight=ft.FontWeight.W_600,
+                        ft.Text(title, size=15, weight=ft.FontWeight.W_600,
                                 color=p["text"], no_wrap=True,
                                 overflow=ft.TextOverflow.ELLIPSIS),
-                        ft.Text(f"#{song.number} · 共 {len(song.pages)} 页",
+                        ft.Text(f"#{number} · 共 {len(pages)} 页",
                                 size=10, color=p["text_faint"]),
                     ],
                 ),
@@ -363,7 +452,7 @@ def _reader_bar(p: dict, song: lib.Song, index: int, on_back) -> ft.Control:
                     border_radius=ft.BorderRadius.all(10),
                     bgcolor=p["sel_bg"],
                     border=ft.Border.all(1, p["sel_border"]),
-                    content=ft.Text(f"{index + 1} / {len(song.pages)}",
+                    content=ft.Text(f"{index + 1} / {len(pages)}",
                                     size=11, weight=ft.FontWeight.W_600,
                                     color=p["sel_text"]),
                 ),
@@ -372,7 +461,7 @@ def _reader_bar(p: dict, song: lib.Song, index: int, on_back) -> ft.Control:
     )
 
 
-def _page_chips(p: dict, song: lib.Song, index: int, set_index) -> ft.Row:
+def _page_chips(p: dict, pages: tuple[str, ...], index: int, set_index) -> ft.Row:
     def chip(i: int) -> ft.Container:
         on = i == index
         return ft.Container(
@@ -394,7 +483,7 @@ def _page_chips(p: dict, song: lib.Song, index: int, set_index) -> ft.Row:
     return ft.Row(
         wrap=True, spacing=6, run_spacing=6,
         alignment=ft.MainAxisAlignment.CENTER,
-        controls=[chip(i) for i in range(len(song.pages))],
+        controls=[chip(i) for i in range(len(pages))],
     )
 
 

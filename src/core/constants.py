@@ -33,12 +33,9 @@ AVATAR_CHOICES = ("🎸", "🎵", "🎤", "🎧", "🥁", "🎹")
 # --- 路由 ---
 ROUTE_TUNER = "/"        # 调音页路由（离开它要停采集，「我的」页快捷入口也用它）
 
-# --- 设置文件 ---
-SETTINGS_FILE = "settings.json"
-
 # --- 账号规则（与服务端 backend/app/auth/utils.py 保持同一套，登录页文案也读这里）---
-# 账号表与登录态的落盘位置由 services/credentials.py 决定：
-# 优先系统安全存储（钥匙串 / 凭据管理器），插件不可用时退回 data_dir()/accounts.json
+# 登录态与偏好的落盘位置由 services/credentials.py 决定：只走官方 flet_secure_storage
+# （钥匙串 / 凭据管理器 / Android Keystore），插件不可用时登录态不持久化（不落明文）
 AUTH_USERNAME_MIN = 2
 AUTH_USERNAME_MAX = 20
 # 密码策略与后端一致（backend/app/auth/utils.py 的 PasswordStr）：8~128 位，且同时含字母与数字

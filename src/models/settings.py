@@ -1,20 +1,26 @@
-"""models.settings —— 持久化偏好（参考音 A4、昵称、头像）
+"""models.settings —— 持久化配置（参考音 A4 / 昵称 / 头像 / 服务器地址 + 使用计数）
 
-和 models.state 的分工：state 是「运行时状态」（音符/是否在采集/主题名），
-这里只存「用户选过、下次还要记住」的东西，落一个 JSON 文件。
+和 models.state 的分工：state 是「运行时状态」（音符 / 是否在采集 / 主题名），
+这里只存「用户选过、下次还要记住」的东西。
 
-存放目录依次尝试：Flet 运行时注入的 FLET_APP_STORAGE_DATA（`flet run` 与打包后的
-安卓/iOS 都指向应用私有目录）→ %APPDATA%/GuitarTuner（桌面）→ 家目录 .guitar_tuner。
-不用 Flet 的 StoragePaths/SharedPreferences：它们都是**异步服务**（要 await），
-而这里是同步初始化，env 变量那条路在两端都够用。
+存储分三处，各用合适的官方组件（**不自己写配置/凭据文件**）：
 
-读写在 try 里，任何一步失败都只是「这次不持久化」，不影响调音本身（只读环境照样能用）。
+- **配置**（本模块）→ ``ft.SharedPreferences``（Flet 官方键值存储）：不敏感、数据小；
+- **凭据**（令牌，见 ``services/accounts.py``）→ ``flet_secure_storage``（系统保管箱）；
+- **曲库缓存**（85KB 整段载荷）→ 独立文件 ``songbook.json``（``core/paths.py``）——
+  别塞进 SharedPreferences，那是给小块配置的键值表。
+
+实例都由 ``main()`` 创建并注入。库里那条「旧默认地址 8000」的迁移也在这里做。
+
+同步/异步的边界（这层最容易写错）：
+
+- ``load()`` 是**协程**（SharedPreferences 是异步服务），``main()`` 里 await 一次；
+- ``set_*()`` 保持**同步**（页面回调直接调），落盘靠 ``attach()`` 注入的 page 投到
+  事件循环 —— 点一次参考音就写一次，fire-and-forget 才不会卡 UI。
 """
 
 import json
-import os
 from datetime import date
-from pathlib import Path
 
 import flet as ft
 
@@ -25,22 +31,12 @@ from core.constants import (
     DEFAULT_NICKNAME,
     LEGACY_API_BASE_URLS,
     NICKNAME_MAX,
-    SETTINGS_FILE,
 )
 
-
-def data_dir() -> Path:
-    """应用数据目录（settings.json / accounts.json / session.json 都落这里）
-
-    账号服务也用它，所以是公开函数。
-    """
-    storage = os.environ.get("FLET_APP_STORAGE_DATA")
-    if storage:
-        return Path(storage)
-    appdata = os.environ.get("APPDATA")
-    if appdata:
-        return Path(appdata) / "GuitarTuner"
-    return Path.home() / ".guitar_tuner"
+#: SharedPreferences 里的键名。桌面端所有 Flet 应用共用同一个
+#: ``shared_preferences.json``（AppData\Roaming\Appveyor Systems Inc\Flet），
+#: 键名必须带应用前缀，否则会和别的 Flet 应用的 ``settings`` 撞车。
+SETTINGS_KEY = "guitartuner.settings"
 
 
 @ft.observable
@@ -57,20 +53,30 @@ class SettingsState:
     in_tune_hits: int = 0             # 调准次数（每次从「不准」跨进绿区记一次）
     first_run: str = ""               # 首次使用日期 YYYY-MM-DD
 
-    def path(self) -> Path:
-        """配置文件路径（第一次用到时才定下来，之后不再变）"""
-        cached = getattr(self, "_path", None)
-        if cached is None:
-            cached = data_dir() / SETTINGS_FILE
-            self._path = cached       # 下划线字段：不触发通知
-        return cached
+    def attach(self, page, prefs):
+        """main() 里注入 page + SharedPreferences：save() 用它调度异步落盘
 
-    def load(self):
-        """读磁盘；文件不存在 / 内容坏了 / 读不了，都保持默认值"""
-        try:
-            data = json.loads(self.path().read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        下划线字段：observable 不会因为它们触发重渲染。
+        """
+        self._page = page
+        self._prefs = prefs
+
+    # ---------------------------------------------------------------- 读写
+    async def load(self):
+        """读配置；读不到（新装 / 换设备 / 存储不可用）就用默认值"""
+        prefs = getattr(self, "_prefs", None)
+        if prefs is None:
             return
+        try:
+            raw = await prefs.get(SETTINGS_KEY)
+        except Exception as ex:  # noqa: BLE001 —— 读配置失败不该拦住启动
+            print(f"[settings] 读配置失败：{type(ex).__name__}: {ex}", flush=True)
+            return
+
+        data = _parse(raw)
+        if not data:
+            return
+
         a4 = data.get("a4")
         if isinstance(a4, (int, float)) and 400 <= a4 <= 480:
             self.a4 = float(a4)
@@ -96,28 +102,28 @@ class SettingsState:
         if isinstance(first_run, str) and first_run:
             self.first_run = first_run
 
-    def save(self):
-        try:
-            path = self.path()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(
-                json.dumps(
-                    {
-                        "a4": self.a4,
-                        "nickname": self.nickname,
-                        "avatar": self.avatar,
-                        "server": self.server,
-                        "sessions": self.sessions,
-                        "in_tune_hits": self.in_tune_hits,
-                        "first_run": self.first_run,
-                    },
-                    ensure_ascii=False, indent=2,
-                ),
-                encoding="utf-8",
-            )
-        except OSError:
-            pass
+    def to_payload(self) -> dict:
+        return {
+            "a4": self.a4,
+            "nickname": self.nickname,
+            "avatar": self.avatar,
+            "server": self.server,
+            "sessions": self.sessions,
+            "in_tune_hits": self.in_tune_hits,
+            "first_run": self.first_run,
+        }
 
+    def save(self):
+        """整段写回（fire-and-forget：同步回调里不 await，写失败只影响下次冷启动）"""
+        page = getattr(self, "_page", None)
+        prefs = getattr(self, "_prefs", None)
+        if page is None or prefs is None:   # main() 还没 attach（测试 / 早期调用）
+            return
+        page.run_task(
+            prefs.set, SETTINGS_KEY, json.dumps(self.to_payload(), ensure_ascii=False)
+        )
+
+    # ---------------------------------------------------------------- 偏好
     def set_a4(self, value: float):
         """换参考音：改状态（页面自动重渲染）+ 立即落盘"""
         self.a4 = float(value)
@@ -149,7 +155,7 @@ class SettingsState:
         self.avatar = DEFAULT_AVATAR
         self.save()
 
-    # --- 使用计数 ---
+    # ---------------------------------------------------------------- 使用计数
     def add_session(self):
         """点一次「开始调音」：计数 +1，顺手记下首次使用日期"""
         self.sessions = int(self.sessions) + 1
@@ -175,3 +181,20 @@ class SettingsState:
 
 
 settings_state = SettingsState()
+
+
+# ============================================================
+# 内部
+# ============================================================
+def _parse(raw) -> dict:
+    """SharedPreferences 里存的是 JSON 字符串；坏数据一律当空"""
+    if not isinstance(raw, str) or not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+__all__ = ["SETTINGS_KEY", "SettingsState", "settings_state"]

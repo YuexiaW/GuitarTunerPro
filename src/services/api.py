@@ -84,15 +84,22 @@ async def logout(token: str) -> None:
     await _request("POST", "/logout", token=token)
 
 
-async def songs(keyword: str | None = None) -> dict:
-    """曲库（``GET /v1/score/songs``，**公开接口、不带令牌**：游客也能看谱）
+async def songs(current: int = 1, size: int = 20, keyword: str | None = None) -> dict:
+    """分页曲库（``GET /v1/score/songs``，**公开接口、不带令牌**：游客也能看谱）
 
-    返回 ``{total, pages, songs: [{id, number, title, pageCount, coverUrl, pages: [...]}]}``；
-    图片 URL 是服务端拼好的相对路径（``/media/...``），拼绝对地址在
-    ``services/library.py`` 做 —— 那里知道当前基址。
+    返回分页体 ``{records, total, current, size}``；列表项不含 pages，
+    点开某首用 :func:`song` 拉完整页。图片 URL 是服务端拼好的相对路径
+    （``/media/...``），拼绝对地址在 ``services/library.py`` 做 —— 那里知道当前基址。
     """
-    params = {"keyword": keyword} if keyword else None
+    params: dict = {"current": current, "size": size}
+    if keyword:
+        params["keyword"] = keyword
     return await _request("GET", "/songs", prefix=API_SCORE_PREFIX, params=params)
+
+
+async def song(score_id: str) -> dict:
+    """单首详情（含全部页 URL）：``GET /v1/score/songs/{id}``"""
+    return await _request("GET", f"/songs/{score_id}", prefix=API_SCORE_PREFIX)
 
 
 # ============================================================
@@ -139,5 +146,6 @@ __all__ = [
     "me",
     "refresh",
     "register",
+    "song",
     "songs",
 ]

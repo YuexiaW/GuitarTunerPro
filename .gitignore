@@ -23,6 +23,7 @@ storage/
 # IDE
 .idea/
 .vscode/
+.openidea/
 
 # macOS
 .DS_Store

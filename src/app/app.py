@@ -13,10 +13,12 @@
 
 import asyncio
 import os
+from pathlib import Path
 
 import flet as ft
 
 from app.layout import Layout
+from app.theme import PHONE_PREVIEW_HEIGHT, PHONE_PREVIEW_WIDTH
 from components.app_bar import apply_theme
 from core.constants import APP_TITLE
 from models.settings import settings_state
@@ -85,15 +87,37 @@ async def main(page: ft.Page):
     page.bgcolor = ft.Colors.TRANSPARENT  # 底色交给 View 的渐变
     apply_theme(page)                     # 初始主题（切换逻辑在 components/app_bar.py）
 
+    # 桌面端默认按一加 12 的逻辑视口展示成手机竖屏；真实手机/平板保持系统全屏。
+    if not page.platform.is_mobile():
+        page.window.width = PHONE_PREVIEW_WIDTH
+        page.window.height = PHONE_PREVIEW_HEIGHT
+
     def show_message(text: str):
         page.show_dialog(ft.SnackBar(content=ft.Text(text),
                                       duration=ft.Duration(seconds=4)))
 
-    await credentials.bind(page)         # 系统安全存储能不能用（不能就退回本机 JSON）
-    settings_state.load()                # 上次的偏好（参考音 A4 / 昵称 / 头像 / 服务器地址）
+    await credentials.bind(page)         # 官方安全存储：凭据只进保管箱（不可用就不落盘）
+    # 配置用官方键值存储（SharedPreferences）；曲库缓存写应用私有目录下的 songbook.json
+    prefs = ft.SharedPreferences()
+    if not any(service is prefs for service in page.services):
+        page.services.append(prefs)
+    settings_state.attach(page, prefs)   # save() 用它把写入投到事件循环
+
+    # 曲库缓存目录：官方 StoragePaths 的应用支持目录（web 模式不支持 → 退回本地目录）
+    paths = ft.StoragePaths()
+    try:
+        library.configure(Path(await paths.get_application_support_directory()))
+    except ft.FletUnsupportedPlatformException:
+        # web 没有文件系统路径：缓存层退回 core/paths 的兜底目录
+        library.configure(None)
+    print(f"[library] 缓存目录 = {library.cache_path()}", flush=True)
+
+    await settings_state.load()          # 上次的配置（参考音 A4 / 昵称 / 头像 / 服务器地址）
     await accounts.load()                # 本机令牌 + 登录态：决定第一屏是登录页还是应用
     attach(page, on_message=show_message)
     page.render_views(App)               # manage_views=True 必须用 render_views
+    if not page.platform.is_mobile():
+        page.run_task(page.window.center)  # 手机尺寸窗口居中显示，别贴在屏幕角落
 
     # 曲库在后台：先用本机缓存出内容（离线秒开），再后台拉一次新的。
     # 失败只让歌谱页显示「离线」，不影响调音。

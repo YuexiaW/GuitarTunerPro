@@ -99,21 +99,48 @@ class SessionState:
 
 @ft.observable
 class LibraryState:
-    """曲库（后台服务的歌谱列表，落盘缓存见 services/library.py）
+    """曲库（后台分页接口 + 本机缓存，落盘见 services/library.py）
 
-    单独一个 observable：曲库拉回来后只有歌谱页需要重渲染，不该带着调音页一起重建。
-    ``songs`` 用 tuple —— list 的原地改动不触发通知（models.state 的约定）。
+    单独一个 observable：曲库变化只有歌谱页需要重渲染，不该带着调音页一起重建。
+    容器字段用 tuple —— list 的原地改动不触发通知（models.state 的约定）。
+
+    分页状态：``songs`` 是**累积**的已加载项，``total`` 是服务端匹配总数，
+    ``page`` 是已加载到第几页；``query`` 变了就从头拉（服务端搜索）。
     """
 
-    songs: tuple = ()           # tuple[library.Song, ...]（本层只存裸数据）
-    loading: bool = False       # 正在拉接口
+    songs: tuple = ()           # tuple[library.Song, ...]（列表项，不含 pages）
+    total: int = 0              # 服务端匹配总数（空查询=曲库总首数）
+    page: int = 0               # 已加载到第几页
+    query: str = ""             # 当前服务端查询词（空=全部）
+    loading: bool = False       # 正在拉（首屏 / 加载更多）
     error: str = ""             # 上次失败的原因（"" = 没事）
-    loaded: bool = False        # 已经有过数据（缓存或网络），用来区分「空曲库」和「还没加载」
+    loaded: bool = False        # 已经有过数据（缓存或网络）
 
-    def set_songs(self, songs: tuple, *, loaded: bool = True):
-        self.songs = songs
-        self.loaded = loaded
+    # 看谱：点开某首才拉它的页
+    detail_key: str = ""        # 正在看的歌 id
+    detail_pages: tuple = ()    # tuple[str, ...] 该歌的页 URL
+    detail_title: str = ""
+    detail_loading: bool = False
+    detail_error: str = ""
+
+    def set_page(self, songs: tuple, *, total: int, page: int, query: str = "",
+                 append: bool = False):
+        self.songs = (self.songs + songs) if append else songs
+        self.total = total
+        self.page = page
+        self.query = query
+        self.loaded = True
         self.error = ""
+
+    def has_more(self) -> bool:
+        return len(self.songs) < self.total
+
+    def clear_detail(self):
+        self.detail_key = ""
+        self.detail_pages = ()
+        self.detail_title = ""
+        self.detail_error = ""
+        self.detail_loading = False
 
 
 theme_state = ThemeState()
