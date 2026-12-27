@@ -18,7 +18,7 @@ from pathlib import Path
 import flet as ft
 
 from app.layout import Layout
-from app.theme import PHONE_PREVIEW_HEIGHT, PHONE_PREVIEW_WIDTH
+from app.theme import PHONE_PREVIEW_HEIGHT, PHONE_PREVIEW_WIDTH, install_fonts
 from components.app_bar import apply_theme
 from core.constants import APP_TITLE
 from models.settings import settings_state
@@ -28,7 +28,7 @@ from pages.mine import MinePage
 from pages.metronome import MetronomePage
 from pages.songs import SongsPage
 from pages.tuner import PitchPage
-from services import accounts, credentials, library, metronome
+from services import accounts, credentials, library, metronome, toast
 from services.tuner import attach, start_capture
 
 
@@ -81,6 +81,7 @@ async def main(page: ft.Page):
 
     —— 否则已登录的用户会先闪一下登录页再跳进应用。
     """
+    install_fonts(page)                  # 内置 Noto Sans SC（UI/中文）+ Outfit（数字读数）
     page.title = APP_TITLE
     page.padding = 0                     # 默认 10 会顶开四周
     page.spacing = 0
@@ -92,9 +93,8 @@ async def main(page: ft.Page):
         page.window.width = PHONE_PREVIEW_WIDTH
         page.window.height = PHONE_PREVIEW_HEIGHT
 
-    def show_message(text: str):
-        page.show_dialog(ft.SnackBar(content=ft.Text(text),
-                                      duration=ft.Duration(seconds=4)))
+    def show_message(text: str, kind: str = "info", **kwargs):
+        toast.show(text, kind=kind, **kwargs)
 
     await credentials.bind(page)         # 官方安全存储：凭据只进保管箱（不可用就不落盘）
     # 配置用官方键值存储（SharedPreferences）；曲库缓存写应用私有目录下的 songbook.json

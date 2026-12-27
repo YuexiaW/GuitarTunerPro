@@ -13,7 +13,7 @@
 
 import flet as ft
 
-from app.theme import ACCENT, WARN, content_width, palette_of
+from app.theme import ACCENT, FONT_DISPLAY, WARN, content_width, palette_of
 from components.mode_switch import mode_switch
 from components.string_picker import string_picker
 from components.tuner_action import tuner_action
@@ -178,9 +178,10 @@ def _dial_center(p: dict, pitch: PitchState, tuner: TunerState, *,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             controls=[
                 ft.Text(pitch.note, size=86, weight=ft.FontWeight.W_700,
-                        color=note_color, height=100, text_align=ft.TextAlign.CENTER),
+                        color=note_color, height=100, text_align=ft.TextAlign.CENTER,
+                        font_family=FONT_DISPLAY),
                 ft.Text(f"{pitch.freq:.1f} Hz", size=23, weight=ft.FontWeight.W_600,
-                        color=p["text"], no_wrap=True),
+                        color=p["text"], no_wrap=True, font_family=FONT_DISPLAY),
             ],
         )
 
@@ -193,9 +194,10 @@ def _dial_center(p: dict, pitch: PitchState, tuner: TunerState, *,
                 ft.Text(f"目标 · 第 {STRING_NO[target]} 弦", size=11,
                         weight=ft.FontWeight.W_500, color=p["text_dim"], no_wrap=True),
                 ft.Text(target, size=86, weight=ft.FontWeight.W_700,
-                        color=p["text_dim"], height=100, text_align=ft.TextAlign.CENTER),
+                        color=p["text_dim"], height=100, text_align=ft.TextAlign.CENTER,
+                        font_family=FONT_DISPLAY),
                 ft.Text(f"{strings[target]:.2f} Hz", size=22, weight=ft.FontWeight.W_600,
-                        color=p["text_dim"], no_wrap=True),
+                        color=p["text_dim"], no_wrap=True, font_family=FONT_DISPLAY),
             ],
         )
 

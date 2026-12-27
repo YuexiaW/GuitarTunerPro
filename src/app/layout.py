@@ -19,8 +19,10 @@ import flet as ft
 from app.theme import ACCENT, BOTTOM_RESERVE, blobs, bottom_bar_width, palette_of
 from components.app_bar import top_bar
 from components.nav_dock import nav_dock, nav_index
+from components.top_toast import TopToastHost
 from core.constants import HELP_TEXT
 from models.state import ThemeState, theme_state
+from services import toast
 from services.tuner import go
 
 
@@ -38,8 +40,7 @@ def _Shell(outlet: ft.Control, location: str, theme: ThemeState):
     page = ft.context.page
 
     def show_help(e=None):
-        page.show_dialog(ft.SnackBar(content=ft.Text(HELP_TEXT),
-                                      duration=ft.Duration(seconds=4)))
+        toast.info(HELP_TEXT, title="使用说明", duration=8.0)
 
     # 背景光斑是 3 层高斯模糊，移动端重建代价最高 —— 用 memo 钉住，切页不再重造
     backdrop = ft.use_memo(lambda: blobs(p), [theme.name])
@@ -121,6 +122,7 @@ def _Shell(outlet: ft.Control, location: str, theme: ThemeState):
                     ),
                     nav_dock(p, index=nav_index(pending or location), on_select=on_nav_select,
                              width=bottom_bar_width(page)),   # [4] 宽屏对齐卡片，窄屏随窗口
+                    TopToastHost(),                           # [5] 顶部居中全局提示
                 ],
             ),
         ],

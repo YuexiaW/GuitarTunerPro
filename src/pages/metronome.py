@@ -13,7 +13,7 @@ import time
 
 import flet as ft
 
-from app.theme import ACCENT, WARN, content_width, palette_of
+from app.theme import ACCENT, FONT_DISPLAY, WARN, content_width, palette_of
 from models.state import MetronomeState, ThemeState, metronome_state, theme_state
 from services import metronome
 
@@ -170,9 +170,9 @@ def _hero(p: dict, metro: MetronomeState, *, width: float,
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
         controls=[
             ft.Text(str(metro.bpm), size=92, weight=ft.FontWeight.W_700,
-                    color=warm_fg, text_align=ft.TextAlign.CENTER),
+                    color=warm_fg, text_align=ft.TextAlign.CENTER, font_family=FONT_DISPLAY),
             ft.Text("BPM", size=12, weight=ft.FontWeight.W_600,
-                    color=p["text_dim"]),
+                    color=p["text_dim"], font_family=FONT_DISPLAY),
         ],
     )
     tempo_row = ft.Row(
@@ -429,7 +429,8 @@ def _preset_chip(p: dict, value: int, *, selected: bool, on_click) -> ft.Contain
         on_click=lambda e, v=value: on_click(v),
         **style,
         content=ft.Text(str(value), size=12, weight=ft.FontWeight.W_700,
-                        color="#2B1600" if selected else p["text_dim"]),
+                        color="#2B1600" if selected else p["text_dim"],
+                        font_family=FONT_DISPLAY),
     )
 
 

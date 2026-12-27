@@ -12,7 +12,7 @@
 
 import flet as ft
 
-from app.theme import ACCENT, WARN, content_width, palette_of
+from app.theme import ACCENT, FONT_DISPLAY, WARN, content_width, palette_of
 from models.state import LibraryState, ThemeState, library_state, theme_state
 from services import library as lib
 
@@ -168,7 +168,8 @@ def _hero(p: dict, library: LibraryState, shown: list, query: str,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             controls=[
                 ft.Text(count_value, size=20, weight=ft.FontWeight.W_700,
-                        color=p["sel_text"], height=24, text_align=ft.TextAlign.CENTER),
+                        color=p["sel_text"], height=24, text_align=ft.TextAlign.CENTER,
+                        font_family=FONT_DISPLAY),
                 ft.Text(count_label, size=9, color=p["text_dim"], no_wrap=True),
             ],
         ),
@@ -437,7 +438,8 @@ def _card(p: dict, song: lib.Song, on_open) -> ft.Container:
                 border_radius=ft.BorderRadius.all(8),
                 bgcolor=p["sel_bg"],
                 content=ft.Text(f"#{song.number:03d}", size=9.5,
-                                weight=ft.FontWeight.W_600, color=p["sel_text"]),
+                                weight=ft.FontWeight.W_600, color=p["sel_text"],
+                                font_family=FONT_DISPLAY),
             ),
             ft.Container(expand=True),
             ft.Icon(ft.Icons.AUTO_STORIES_ROUNDED, size=11, color=p["text_faint"]),
@@ -606,7 +608,8 @@ def _reader_bar(p: dict, title: str, number: int, pages: tuple[str, ...],
                     bgcolor=ft.Colors.with_opacity(0.14, ACCENT),
                     border=ft.Border.all(1, ft.Colors.with_opacity(0.34, ACCENT)),
                     content=ft.Text(f"{index + 1} / {len(pages)}", size=11,
-                                    weight=ft.FontWeight.W_700, color=p["sel_text"]),
+                                    weight=ft.FontWeight.W_700, color=p["sel_text"],
+                                    font_family=FONT_DISPLAY),
                 ),
             ],
         ),

@@ -13,6 +13,17 @@ ACCENT = "#3DD68C"
 BAD = "#FF6B6B"
 WARN = "#FFB020"
 
+# --- 字体 ---
+# 中文/正文统一用随包内置的 MiSans（小米免费商用字体，字重 150–700，中文观感更现代）；
+# 大号数字读数用 Outfit（OFL），几何感更强、与中文 UI 形成层次。
+# Flet 的 fonts 映射是「家族名 → assets 下的相对路径」。
+FONT_UI = "MiSans"
+FONT_DISPLAY = "Outfit"
+FONT_ASSETS = {
+    FONT_UI: "fonts/MiSans-VF.ttf",
+    FONT_DISPLAY: "fonts/Outfit-VF.ttf",
+}
+
 _WHITE = ft.Colors.WHITE
 _BLACK = ft.Colors.BLACK
 
@@ -125,6 +136,15 @@ BLOB_SPEC = [
 def palette_of(name: str) -> dict:
     """主题名 → 调色板（状态层只存名字，取色留在 UI 层，models 不用反向依赖 app）"""
     return PALETTES[name]
+
+
+def install_fonts(page):
+    """启动时调用一次：注册内置字体包，并设为全局 UI 字体（深浅主题一致）。"""
+    fonts = dict(page.fonts or {})
+    fonts.update(FONT_ASSETS)
+    page.fonts = fonts
+    page.theme = ft.Theme(font_family=FONT_UI)
+    page.dark_theme = ft.Theme(font_family=FONT_UI)
 
 
 def blobs(p: dict) -> list[ft.Container]:

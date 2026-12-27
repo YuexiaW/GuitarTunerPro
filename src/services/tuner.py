@@ -21,7 +21,7 @@ from services.recorder import PERMISSION_DENIED, RecorderService
 _analyzer: PitchAnalyzer | None = None
 _tracker: PitchTracker | None = None
 _recorder: RecorderService | None = None
-_message = None                      # 由 attach 注入的提示回调（SnackBar）
+_message = None                      # 由 attach 注入的提示回调（顶部 Toast：text, kind, **kw）
 
 
 def attach(page: ft.Page, on_message):
@@ -59,17 +59,17 @@ def pick_string(note: str):
 
 
 async def start_capture():
-    """开始采集：失败原因弹 SnackBar 上屏（安卓看不到 stdout，必须让用户看见）"""
+    """开始采集：失败原因用顶部提示上屏（安卓看不到 stdout，必须让用户看见）"""
     if tuner_state.running:
         return
     result = await _recorder.start()
     if result == PERMISSION_DENIED:
-        _message("需要麦克风权限才能调音。")
+        _message("需要麦克风权限才能调音。", "warn")
         return
     if result:
-        _message(f"❌ 无法打开麦克风！{result}")
+        _message(f"无法打开麦克风！{result}", "error")
         return
-    _message("🎤 正在监听音频...")
+    _message("正在监听音频…", "success", title="麦克风已开启")
     settings_state.add_session()     # 计数：这次开始调音记一笔（「我的」页数据行）
 
 

@@ -99,6 +99,17 @@ class MetronomeState:
 
 
 @ft.observable
+class ToastState:
+    """全局顶部提示队列（只读渲染，增删由 services/toast.py 负责）。
+
+    每一项是一个 dict：id / kind(info|success|warn|error) / title / message。
+    tuple 整体替换才会触发订阅，和 LibraryState 的约定一致。
+    """
+
+    items: tuple = ()
+
+
+@ft.observable
 class SessionState:
     """登录态（只管「谁在用这个 app」，密码/账号表在 services/accounts.py）
 
@@ -173,5 +184,6 @@ theme_state = ThemeState()
 tuner_state = TunerState()
 pitch_state = PitchState()
 metronome_state = MetronomeState()
+toast_state = ToastState()
 session_state = SessionState()
 library_state = LibraryState()

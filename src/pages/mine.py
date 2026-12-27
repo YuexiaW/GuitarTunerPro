@@ -17,6 +17,7 @@ from app.theme import (
     ACCENT,
     BAD,
     CHIP_ROW_SPACING,
+    FONT_DISPLAY,
     WARN,
     chip_style,
     content_width,
@@ -36,7 +37,7 @@ from core.constants import (
 )
 from models.settings import SettingsState, settings_state
 from models.state import SessionState, ThemeState, session_state, theme_state
-from services import accounts
+from services import accounts, toast
 from services.tuner import go
 
 MINE_MAX_WIDTH = 460
@@ -84,7 +85,7 @@ def _Mine(theme: ThemeState, settings: SettingsState, session: SessionState):
                 ft.Container(height=3),
                 _section_title(p, "设置与偏好", width=home_w),
                 _settings_card(p, settings, session, page, width=home_w),
-                _tip_card(p, page, width=home_w),
+                _tip_card(p, width=home_w),
                 _footer(p, width=home_w),
             ],
         ),
@@ -213,7 +214,8 @@ def _stat(p: dict, label: str, value: str) -> ft.Container:
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             controls=[
                 ft.Text(value, size=22, weight=ft.FontWeight.W_700,
-                        color=p["text"], height=27, text_align=ft.TextAlign.CENTER),
+                        color=p["text"], height=27, text_align=ft.TextAlign.CENTER,
+                        font_family=FONT_DISPLAY),
                 ft.Text(label, size=10.5, color=p["text_dim"], no_wrap=True),
             ],
         ),
@@ -413,7 +415,7 @@ def _row(p: dict, icon, label: str, value: str = "", tone_name: str = "accent",
     )
 
 
-def _tip_card(p: dict, page, *, width: float) -> ft.Container:
+def _tip_card(p: dict, *, width: float) -> ft.Container:
     fg = WARN if p["is_dark"] else "#B45309"
     return ft.Container(
         width=width,
@@ -423,8 +425,7 @@ def _tip_card(p: dict, page, *, width: float) -> ft.Container:
         border=ft.Border.all(1, ft.Colors.with_opacity(0.28, WARN)),
         ink=True,
         tooltip="查看使用说明",
-        on_click=lambda e: page.show_dialog(
-            ft.SnackBar(content=ft.Text(HELP_TEXT), duration=ft.Duration(seconds=6))),
+        on_click=lambda e: toast.info(HELP_TEXT, title="使用说明", duration=8.0),
         content=ft.Row(
             spacing=11,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,

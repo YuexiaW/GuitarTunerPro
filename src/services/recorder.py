@@ -31,7 +31,7 @@ class RecorderService:
         self.page = page
         self.state = state
         self.on_frame = on_frame            # on_frame(frame: bytes)
-        self.on_message = on_message        # on_message(text)：采集异常上屏（SnackBar）
+        self.on_message = on_message        # on_message(text, kind=...)：采集异常上屏（顶部提示）
         self.is_mobile = is_mobile
         self.recorder = (
             far.AudioRecorder(on_stream=self.handle_stream)
@@ -116,7 +116,7 @@ class RecorderService:
         """启动后 3 秒仍无任何分片 → 说明该平台 on_stream 不推送"""
         await asyncio.sleep(3)
         if self.state.running and self.state.stream_bytes == 0:
-            self.on_message("⚠️ 已开始录音但没收到音频流（on_stream 未推送），需要换采集方式")
+            self.on_message("已开始录音但没收到音频流（on_stream 未推送），需要换采集方式", "warn")
 
     # ---------- 桌面端轮询 ----------
     async def _capture_loop(self):
