@@ -32,6 +32,7 @@ AVATAR_CHOICES = ("🎸", "🎵", "🎤", "🎧", "🥁", "🎹")
 
 # --- 路由 ---
 ROUTE_TUNER = "/"        # 调音页路由（离开它要停采集，「我的」页快捷入口也用它）
+ROUTE_METRONOME = "/metronome"   # 节拍器页路由（离开它要停节拍器）
 
 # --- 账号规则（与服务端 backend/app/auth/utils.py 保持同一套，登录页文案也读这里）---
 # 登录态与偏好的落盘位置由 services/credentials.py 决定：只走官方 flet_secure_storage

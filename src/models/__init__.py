@@ -8,19 +8,23 @@ settings.py  持久化偏好（参考音 A4），落 JSON 文件
 
 from models.settings import SettingsState, settings_state
 from models.state import (
+    MetronomeState,
     PitchState,
     ThemeState,
     TunerState,
+    metronome_state,
     pitch_state,
     theme_state,
     tuner_state,
 )
 
 __all__ = [
+    "MetronomeState",
     "PitchState",
     "SettingsState",
     "ThemeState",
     "TunerState",
+    "metronome_state",
     "pitch_state",
     "settings_state",
     "theme_state",

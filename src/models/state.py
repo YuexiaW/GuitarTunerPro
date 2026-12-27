@@ -73,6 +73,32 @@ class PitchState:
 
 
 @ft.observable
+class MetronomeState:
+    """节拍器（BPM / 拍号 / 首拍重音 / 是否运行 / 当前拍）。
+
+    只在 services/metronome.py 里改运行状态；页面只读并调用服务动作。
+    """
+
+    bpm: int = 100
+    beats: int = 4                  # 每小节拍数（6/8 → 6 个八分音符脉冲）
+    beat_unit: int = 4              # 拍号分母（4 或 8）
+    accent_enabled: bool = True     # 首拍重音（6/8 另加重第 4 拍）
+    running: bool = False
+    current_beat: int = -1          # 0 起；-1 = 未运行
+
+    def signature(self) -> str:
+        return f"{self.beats}/{self.beat_unit}"
+
+    def is_accent(self, beat: int) -> bool:
+        """这一拍是否要敲重音（6/8 按复拍子习惯重第 1、4 拍）。"""
+        if not self.accent_enabled:
+            return False
+        if self.beats == 6 and self.beat_unit == 8:
+            return beat in (0, 3)
+        return beat == 0
+
+
+@ft.observable
 class SessionState:
     """登录态（只管「谁在用这个 app」，密码/账号表在 services/accounts.py）
 
@@ -101,7 +127,7 @@ class SessionState:
 class LibraryState:
     """曲库（后台分页接口 + 本机缓存，落盘见 services/library.py）
 
-    单独一个 observable：曲库变化只有歌谱页需要重渲染，不该带着调音页一起重建。
+    单独一个 observable：曲库变化只有乐谱页需要重渲染，不该带着调音页一起重建。
     容器字段用 tuple —— list 的原地改动不触发通知（models.state 的约定）。
 
     分页状态：``songs`` 是**累积**的已加载项，``total`` 是服务端匹配总数，
@@ -146,5 +172,6 @@ class LibraryState:
 theme_state = ThemeState()
 tuner_state = TunerState()
 pitch_state = PitchState()
+metronome_state = MetronomeState()
 session_state = SessionState()
 library_state = LibraryState()

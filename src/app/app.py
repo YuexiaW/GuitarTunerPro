@@ -6,8 +6,8 @@
 
 底部导航切换 = 同级路由，路径如下：
     /            调音（PitchPage）
-    /metronome   节拍器（占位）
-    /songs       歌谱
+    /metronome   节拍器
+    /songs       乐谱
     /mine        我的
 """
 
@@ -25,10 +25,10 @@ from models.settings import settings_state
 from models.state import SessionState, library_state, session_state
 from pages.login import LoginPage
 from pages.mine import MinePage
-from pages.placeholder import MetronomePage
+from pages.metronome import MetronomePage
 from pages.songs import SongsPage
 from pages.tuner import PitchPage
-from services import accounts, credentials, library
+from services import accounts, credentials, library, metronome
 from services.tuner import attach, start_capture
 
 
@@ -115,12 +115,13 @@ async def main(page: ft.Page):
     await settings_state.load()          # 上次的配置（参考音 A4 / 昵称 / 头像 / 服务器地址）
     await accounts.load()                # 本机令牌 + 登录态：决定第一屏是登录页还是应用
     attach(page, on_message=show_message)
+    metronome.bind(page)                 # 节拍器点击声：桌面 winsound / 移动端 flet-audio
     page.render_views(App)               # manage_views=True 必须用 render_views
     if not page.platform.is_mobile():
         page.run_task(page.window.center)  # 手机尺寸窗口居中显示，别贴在屏幕角落
 
     # 曲库在后台：先用本机缓存出内容（离线秒开），再后台拉一次新的。
-    # 失败只让歌谱页显示「离线」，不影响调音。
+    # 失败只让乐谱页显示「离线」，不影响调音。
     page.run_task(library.bootstrap, library_state)
 
     # 已登录就在后台续一对新令牌（失败静默：断网/过期都不打断使用）

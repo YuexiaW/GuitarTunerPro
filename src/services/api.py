@@ -21,6 +21,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 
 from core.constants import API_AUTH_PREFIX, API_BASE_URL, API_SCORE_PREFIX, API_TIMEOUT
@@ -31,6 +33,15 @@ TOKEN_INVALID_CODES = frozenset({40111, 40112})
 
 _transport: httpx.AsyncBaseTransport | None = None   # 测试替身，生产恒为 None
 _base_url: str | None = None                         # 测试用固定基址
+
+# 复用一个 AsyncClient：
+#   1) httpx 默认 trust_env=True 会读取 Windows 系统代理，把本机 127.0.0.1:9000
+#      的接口也绕进 Clash 等代理（实测单次多 ~2 秒，首次打开乐谱甚至十几秒）；
+#   2) 每次新建 AsyncClient 还要重新初始化 SSL 上下文，约 1 秒；
+# 所以这里关闭环境/系统代理并复用连接池。测试的 MockTransport 变动时重建即可。
+_client: httpx.AsyncClient | None = None
+_client_loop: asyncio.AbstractEventLoop | None = None
+_client_transport: httpx.AsyncBaseTransport | None = None
 
 
 class ApiError(Exception):
@@ -49,8 +60,26 @@ class ApiError(Exception):
 
 def configure(*, transport: httpx.AsyncBaseTransport | None = None, base_url: str | None = None):
     """换传输层 / 固定基址（只给测试用；传 None 复位）"""
-    global _transport, _base_url
+    global _transport, _base_url, _client, _client_loop, _client_transport
     _transport, _base_url = transport, base_url
+    # 测试可能换 MockTransport 或换事件循环，旧连接池不能继续用
+    _client, _client_loop, _client_transport = None, None, None
+
+
+def _get_client() -> httpx.AsyncClient:
+    """当前事件循环上的共享客户端（懒创建；换循环/换测试 transport 时重建）。"""
+    global _client, _client_loop, _client_transport
+    loop = asyncio.get_running_loop()
+    if (_client is None or _client.is_closed or _client_loop is not loop
+            or _client_transport is not _transport):
+        _client = httpx.AsyncClient(
+            timeout=API_TIMEOUT,
+            transport=_transport,
+            trust_env=False,          # 本机/局域网的调音器后端直连，不走系统代理
+        )
+        _client_loop = loop
+        _client_transport = _transport
+    return _client
 
 
 def base_url() -> str:
@@ -111,9 +140,9 @@ async def _request(method: str, path: str, *, json: dict | None = None,
     url = f"{base_url()}{prefix}{path}"
     headers = {"Authorization": f"Bearer {token}"} if token else None
     try:
-        async with httpx.AsyncClient(timeout=API_TIMEOUT, transport=_transport) as client:
-            response = await client.request(method, url, json=json, headers=headers,
-                                            params=params)
+        response = await _get_client().request(
+            method, url, json=json, headers=headers, params=params
+        )
     except httpx.TimeoutException:
         raise ApiError("服务器没有响应，检查网络或「我的 → 服务器」地址") from None
     except httpx.HTTPError:

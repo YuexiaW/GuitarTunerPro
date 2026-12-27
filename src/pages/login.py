@@ -241,7 +241,7 @@ def _Login(theme: ThemeState):
 def _brand(p: dict) -> ft.Control:
     features = (
         (ft.Icons.GRAPHIC_EQ_ROUNDED, "实时音高检测，六根弦自动识别"),
-        (ft.Icons.MENU_BOOK_ROUNDED, "219 首吉他谱，边弹边看"),
+        (ft.Icons.LIBRARY_MUSIC_ROUNDED, "219 首乐谱，边弹边看"),
         (ft.Icons.NOTIFICATIONS_ACTIVE_ROUNDED, "进绿区「叮」一声，±5 音分"),
     )
     return ft.Column(

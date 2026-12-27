@@ -1,50 +1,34 @@
-"""歌谱页（把占位页换成真实现）
+"""乐谱页：曲库列表 ↔ 看谱（选中某首切到阅读态，返回回到列表）
 
-两态同页：**曲库列表** ↔ **看谱**（选中某首就切过去，返回回到列表）。
-放在同一路由里，不新增 View —— 底部导航的「歌谱」还是同一个同级路由。
+手机优先的版式（一加 12 逻辑视口约 412×905，桌面预览约 377×830）：
+  - 列表：渐变「乐谱库」头部（标题 + 实时数量/状态 + 搜索框）+ 双列白纸封面网格；
+    所有容器显式给宽度，不再用会撑出手机视口的 ResponsiveRow。
+  - 阅读：和纸同宽的渐变标题栏、页码胶囊、一屏看整页的 A4 谱纸；深色主题仍用
+    渲染层反色，不改图片文件。
 
-设计口径（都是照着真实数据定的）：
-  - 列表卡片用**每首第一页当封面**：谱子本身就是白纸黑字的 A4，缩略图天然就是封面，
-    不用另做封面图。图里 `cache_width` 是关键 —— 2480px 的原图按 240px 解码，219 张才不卡。
-  - 封面用**白纸卡片**（圆角 + 细描边 + 柔光）：暗色 app 里白纸不该直接糊在渐变底上，
-    包一层纸感卡片既好看又和「乐谱是一张纸」的直觉一致。
-  - 网格用 `GridView`（自带懒加载 + 复用），高度按窗口算死 —— 外壳把内容放在可滚动 Column 里，
-    撑高度的控件拿不到约束，必须显式给 height。
-  - 曲库有 219 首，搜索框是刚需（按歌名或序号过滤）。
-  - 看谱配色**跟随全局主题**（不单独做开关）：深色主题 → 渲染层反色（`color=WHITE` +
-    `BlendMode.DIFFERENCE`，零预处理、不给 406 张图生成深色副本），浅色主题 → 白纸。
-    判断取 `palette_of(theme.name)["is_dark"]`。
-
-订阅靠参数：SongsPage 零参入口，把 theme_state 传给内层 _Songs（和别的页一致）。
+数据口径不变：曲库分页来自 services.library，搜索回车下推服务端、输入即时过滤
+已加载项；点开某首才拉详情页。
 """
 
 import flet as ft
 
-from app.theme import (
-    ACCENT,
-    BOTTOM_RESERVE,
-    card,
-    content_width,
-    palette_of,
-)
+from app.theme import ACCENT, WARN, content_width, palette_of
 from models.state import LibraryState, ThemeState, library_state, theme_state
 from services import library as lib
 
-# --- 尺寸（用户说「再大一点 / 改回去」时一行能改）---
-GRID_MAX_EXTENT = 176      # 卡片宽度上限：宽屏自动多列，手机 2 列
-CARD_ASPECT = 0.62         # 卡片宽高比（封面 + 标题 + 一行信息）
-GRID_TOP_OFFSET = 250      # 网格可用高度 = 窗口高 - 这个值（顶栏 + 表头 + 底部导航预留）
-GRID_MAX_HEIGHT = 1500     # 网格高度上限：大屏别拉成一根面条
+# --- 尺寸（想调整时改这里）---
+PAGE_MAX_WIDTH = 760        # 宽屏也别把列表拉太宽；手机就是内容区满宽
+GRID_MAX_EXTENT = 176      # 卡片宽度上限：手机固定两列，宽屏自动多列
+CARD_ASPECT = 0.62         # 卡片宽/高（封面 + 标题 + 信息行）
+GRID_TOP_OFFSET = 365      # 网格高度 = 逻辑窗口高 - 顶栏/头部/导航预留
+GRID_MAX_HEIGHT = 1600
 COVER_CACHE_W = 240        # 封面解码宽度
-PAGE_CACHE_W = 1400        # 阅读页解码宽度上限（实际按纸宽 2 倍取，见 _reader）
-PAPER_ASPECT = 1 / 1.414   # 纸的宽高比（A4 竖版；用户这 406 页全是 2480x3507）
-# 看谱时纸外面占掉的高度：顶栏 + 底部导航 + 歌名栏 + 页码 + 提示 + 间距（手机实测约 190）
-READER_CHROME_H = 200
-# 看谱的「纸」按**可用高度**反推宽度：一屏看整整一页（手机上不再出现下半页被裁），
-# 细节靠双指/滚轮放大到 6 倍。注释里那句「想改成一屏看整页」就是这么做的。
+PAGE_CACHE_W = 1400        # 阅读页解码宽度上限
+PAPER_ASPECT = 1 / 1.414   # A4 竖版
+READER_CHROME_H = 200      # 阅读态除谱纸外的工具栏/页码/提示预留高度
 
 PAPER = "#FFFFFF"
-NIGHT_BG = "#0F1115"       # 夜间反色后「纸」变黑，容器底色跟着用主题暗色（图是 A4 比例、铺满整张纸，所以看不出拼接）
+NIGHT_BG = "#0F1115"       # 夜间反色后「纸」变黑，底色与反色后的纸一致
 
 
 @ft.component
@@ -57,6 +41,7 @@ def SongsPage():
 def _Songs(theme: ThemeState, library: LibraryState):
     p = palette_of(theme.name)
     page = ft.context.page
+    home_w = min(content_width(page), PAGE_MAX_WIDTH)
     lib_all = library.songs
 
     query, set_query = ft.use_state("")            # 本地过滤词（即时过滤已加载的）
@@ -64,7 +49,7 @@ def _Songs(theme: ThemeState, library: LibraryState):
     index, set_index = ft.use_state(0)             # 当前页号
 
     def open_song(key: str):
-        """点封面：先切到「正在打开」，详情到了再渲染阅读页"""
+        """点封面：先切到「正在翻开」，详情到了再渲染阅读页"""
         set_index(0)
         set_current(key)
         page.run_task(lib.open_song, library, key)
@@ -74,200 +59,367 @@ def _Songs(theme: ThemeState, library: LibraryState):
         library.clear_detail()
 
     if current:
+        song = lib.song_of(lib_all, current)
+        title = song.title if song else (library.detail_title or "乐谱")
         if library.detail_key != current or library.detail_loading:
-            return _detail_loading(p)
+            return _detail_loading(p, title, home_w)
         if library.detail_error:
-            return _detail_error(p, library, on_back=back)
-        return _reader(p, page, lib.song_of(lib_all, current), library.detail_pages,
-                       index, set_index, on_back=back)
-
-    # 还没有任何数据：首次加载中 / 加载失败（后台没起、地址填错）
-    if not lib_all:
-        if library.loading or (not library.loaded and not library.error):
-            return _loading(p)
-        if library.error:
-            return _offline(p, page, library)
+            return _detail_error(p, library, title=title, on_back=back, width=home_w)
+        return _reader(p, page, song, library.detail_pages,
+                       index, set_index, on_back=back, width=home_w)
 
     shown = lib.search(lib_all, query)
-    return _list(p, page, lib_all, shown, query, set_query, library, on_open=open_song)
+    hero = _hero(p, library, shown, query, set_query, page=page, width=home_w)
 
+    if not lib_all:
+        if library.loading or (not library.loaded and not library.error):
+            body = _loading(p, home_w)
+        elif library.error:
+            body = _offline(p, page, library, home_w)
+        else:
+            body = _empty(p, query, lib_all, home_w,
+                          on_search_all=None, on_clear=None)
+    elif shown:
+        body = _grid(p, page, shown, on_open=open_song, library=library, width=home_w)
+    else:
+        def search_all(e=None):
+            page.run_task(lib.refresh, library, query)
 
-# ============================================================
-# 等待 / 失败：曲库在后台，首次启动或换服务器地址时会走到这里
-# ============================================================
-def _loading(p: dict) -> ft.Container:
+        def clear_query(e=None):
+            set_query("")
+            if library.query:
+                page.run_task(lib.refresh, library, "")
+
+        body = _empty(p, query, lib_all, home_w,
+                      on_search_all=search_all, on_clear=clear_query)
+
     return ft.Container(
-        **card(p, 20, padding=(28, 32)),
-        alignment=ft.Alignment(0, 0),
+        width=home_w,
+        alignment=ft.Alignment(0, -1),
         content=ft.Column(
-            spacing=12, tight=True,
+            width=home_w,
+            spacing=12,
+            tight=True,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            controls=[
-                ft.ProgressRing(width=26, height=26, stroke_width=3, color=ACCENT),
-                ft.Text("正在从服务器取曲库…", size=13, color=p["text_dim"]),
-                ft.Text("首次加载后会有本机缓存，之后断网也能看谱",
-                        size=11, color=p["text_faint"]),
-            ],
-        ),
-    )
-
-
-def _offline(p: dict, page, library: LibraryState) -> ft.Container:
-    return ft.Container(
-        **card(p, 20, padding=(28, 24)),
-        alignment=ft.Alignment(0, 0),
-        content=ft.Column(
-            spacing=10, tight=True,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            controls=[
-                ft.Icon(ft.Icons.CLOUD_OFF_ROUNDED, size=34, color=p["text_faint"]),
-                ft.Text("曲库还没拉下来", size=14, color=p["text_dim"]),
-                ft.Text(library.error or "连不上服务器",
-                        size=11, color=p["text_faint"], text_align=ft.TextAlign.CENTER),
-                ft.Text("在「我的 → 服务器」确认后台地址（如 http://192.168.1.10:8000）",
-                        size=11, color=p["text_faint"], text_align=ft.TextAlign.CENTER),
-                ft.Container(
-                    padding=ft.Padding.symmetric(vertical=8, horizontal=18),
-                    border_radius=ft.BorderRadius.all(12),
-                    bgcolor=p["sel_bg"],
-                    border=ft.Border.all(1, p["sel_border"]),
-                    ink=True,
-                    on_click=lambda e: page.run_task(lib.refresh, library),
-                    content=ft.Text("重试", size=12, weight=ft.FontWeight.W_600,
-                                    color=p["sel_text"]),
-                ),
-            ],
-        ),
-    )
-
-
-def _detail_loading(p: dict) -> ft.Container:
-    """点开了某首、详情还在路上（约 0.5KB，通常一闪而过）"""
-    return ft.Container(
-        **card(p, 20, padding=(28, 32)),
-        alignment=ft.Alignment(0, 0),
-        content=ft.Column(
-            spacing=12, tight=True,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            controls=[
-                ft.ProgressRing(width=26, height=26, stroke_width=3, color=ACCENT),
-                ft.Text("正在打开这首…", size=13, color=p["text_dim"]),
-            ],
-        ),
-    )
-
-
-def _detail_error(p: dict, library: LibraryState, on_back) -> ft.Container:
-    """详情拉不到（下架 / 断网）：给原因 + 回列表"""
-    return ft.Container(
-        **card(p, 20, padding=(28, 24)),
-        alignment=ft.Alignment(0, 0),
-        content=ft.Column(
-            spacing=10, tight=True,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            controls=[
-                ft.Icon(ft.Icons.ERROR_OUTLINE_ROUNDED, size=34, color=p["text_faint"]),
-                ft.Text(library.detail_error or "打不开这首", size=13,
-                        color=p["text_dim"], text_align=ft.TextAlign.CENTER),
-                ft.Container(
-                    padding=ft.Padding.symmetric(vertical=8, horizontal=18),
-                    border_radius=ft.BorderRadius.all(12),
-                    bgcolor=p["sel_bg"],
-                    border=ft.Border.all(1, p["sel_border"]),
-                    ink=True,
-                    on_click=lambda e: on_back(),
-                    content=ft.Text("返回列表", size=12, weight=ft.FontWeight.W_600,
-                                    color=p["sel_text"]),
-                ),
-            ],
+            controls=[hero, body],
         ),
     )
 
 
 # ============================================================
-# 列表态：表头（标题 + 计数 + 搜索）+ 封面网格
+# 头部：渐变乐谱库卡 + 搜索
 # ============================================================
-def _list(p: dict, page, lib_all, shown, query, set_query, library, on_open) -> ft.Container:
-    body = ft.Column(
-        spacing=14,
-        tight=True,
-        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+def _hero(p: dict, library: LibraryState, shown: list, query: str,
+          set_query, *, page, width: float) -> ft.Container:
+    inner_w = width - 32
+    loaded = len(library.songs)
+    searching = bool(query.strip())
+    if searching:
+        count_value, count_label = str(len(shown)), "首匹配"
+    else:
+        count_value = str(library.total) if library.total else "…"
+        count_label = "首乐谱"
+
+    if library.loading and not loaded:
+        status = "正在同步乐谱库…"
+    elif library.loading:
+        status = "正在更新乐谱库…"
+    elif library.error and loaded:
+        status = f"离线浏览 · 已加载 {loaded} 首"
+    elif not loaded and library.error:
+        status = "暂时连接不上乐谱库"
+    elif not loaded and library.loaded:
+        status = "乐谱库还是空的"
+    elif library.has_more():
+        status = f"已加载 {loaded} / {library.total} 首 · 继续下滑加载"
+    else:
+        status = f"共 {loaded} 首 · 已全部加载"
+
+    badge = ft.Container(
+        width=46, height=46,
+        border_radius=ft.BorderRadius.all(15),
+        gradient=ft.LinearGradient(
+            begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT,
+            colors=[ACCENT, "#0EA5E9"],
+        ),
+        alignment=ft.Alignment(0, 0),
+        shadow=ft.BoxShadow(
+            blur_radius=16, offset=ft.Offset(0, 6),
+            color=ft.Colors.with_opacity(0.24, ACCENT),
+        ),
+        content=ft.Icon(ft.Icons.LIBRARY_MUSIC_ROUNDED, size=24, color=ft.Colors.WHITE),
+    )
+    title_col = ft.Column(
+        spacing=0, tight=True, expand=True,
         controls=[
-            _header(p, page, lib_all, shown, query, set_query, library),
-            _grid(p, page, shown, on_open, library) if shown else _empty(p, query, lib_all),
+            ft.Text("乐谱", size=26, weight=ft.FontWeight.W_700, color=p["text"]),
+            ft.Text(status, size=11, color=p["text_dim"], no_wrap=True,
+                    overflow=ft.TextOverflow.ELLIPSIS),
         ],
     )
-    return ft.Container(alignment=ft.Alignment(0, -1), content=body)
-
-
-def _header(p: dict, page, lib_all, shown, query, set_query, library) -> ft.Control:
-    loaded = len(lib_all)
-    if library.loading and loaded:
-        hint = "加载中…"                      # 翻页/搜索中：状态栏直接说清楚
-    else:
-        hint = "已全部加载" if not library.has_more() else "滚到底继续加载"
-    lines = [
-        ft.Text("歌谱", size=20, weight=ft.FontWeight.W_600, color=p["text"]),
-        ft.Text(
-            f"{len(shown)} / {loaded} 首 · 曲库共 {library.total} 首　·　{hint}",
-            size=11, color=p["text_faint"],
+    count_tile = ft.Container(
+        padding=ft.Padding.symmetric(vertical=5, horizontal=11),
+        border_radius=ft.BorderRadius.all(15),
+        bgcolor=ft.Colors.with_opacity(0.14, ACCENT),
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.30, ACCENT)),
+        alignment=ft.Alignment(0, 0),
+        content=ft.Column(
+            spacing=0, tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[
+                ft.Text(count_value, size=20, weight=ft.FontWeight.W_700,
+                        color=p["sel_text"], height=24, text_align=ft.TextAlign.CENTER),
+                ft.Text(count_label, size=9, color=p["text_dim"], no_wrap=True),
+            ],
         ),
-    ]
-    if library.error and lib_all:      # 用着缓存但刷新失败：提示一句，不影响看谱
-        lines.append(ft.Text(f"离线 · {library.error}", size=10, color=p["text_faint"]))
-    title = ft.Column(spacing=2, tight=True, controls=lines)
+    )
+    top = ft.Row(
+        width=inner_w,
+        spacing=11,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        controls=[badge, title_col, count_tile],
+    )
     field = ft.TextField(
+        width=inner_w,
+        height=46,
         value=query,
         on_change=lambda e: set_query(e.control.value),       # 即时过滤已加载的
         on_submit=lambda e: page.run_task(lib.refresh, library, e.control.value),  # 回车查全库
-        hint_text="搜索歌名或序号（回车查全库，输入即时过滤已加载的）",
+        hint_text="搜索曲名或序号，回车查全库",
+        hint_style=ft.TextStyle(size=13, color=p["text_faint"]),
         prefix_icon=ft.Icons.SEARCH_ROUNDED,
         text_size=13,
         dense=True,
-        content_padding=ft.Padding.symmetric(vertical=10, horizontal=12),
-        border=ft.OutlineInputBorder(
-            side=ft.BorderSide(1, p["chip_border"]),
-            border_radius=ft.BorderRadius.all(14),
+        content_padding=ft.Padding.symmetric(vertical=10, horizontal=6),
+        border={
+            ft.ControlState.DEFAULT: ft.OutlineInputBorder(
+                side=ft.BorderSide(1, p["surface_border"]),
+                border_radius=ft.BorderRadius.all(15),
+            ),
+            ft.ControlState.FOCUSED: ft.OutlineInputBorder(
+                side=ft.BorderSide(1.5, p["sel_text"]),
+                border_radius=ft.BorderRadius.all(15),
+            ),
+        },
+        bgcolor=p["surface"],
+        color=p["text"],
+        cursor_color=ACCENT,
+    )
+
+    return ft.Container(
+        width=width,
+        padding=ft.Padding.symmetric(vertical=14, horizontal=16),
+        border_radius=ft.BorderRadius.all(28),
+        gradient=ft.LinearGradient(
+            begin=ft.Alignment(-1, -1), end=ft.Alignment(1, 1),
+            colors=p["hero_gradient"],
         ),
-        bgcolor=p["chip_bg"],
-    )
-    return ft.ResponsiveRow(
-        spacing=12,
-        run_spacing=12,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        controls=[
-            ft.Container(col={"xs": 12, "md": 4}, content=title),
-            ft.Container(col={"xs": 12, "md": 8}, content=field),
-        ],
+        border=ft.Border.all(1, p["surface_border"]),
+        shadow=ft.BoxShadow(
+            blur_radius=24, offset=ft.Offset(0, 9),
+            color=ft.Colors.with_opacity(0.24 if p["is_dark"] else 0.08, "#000000"),
+        ),
+        content=ft.Column(
+            width=inner_w,
+            spacing=10,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[top, field],
+        ),
     )
 
 
-def _grid(p: dict, page, shown, on_open, library) -> ft.GridView:
+# ============================================================
+# 等待 / 失败 / 空：都保持和列表相同的限宽卡片风格
+# ============================================================
+def _state_card(p: dict, *, width: float, icon, title: str, detail: str,
+                tone: str = ACCENT, extra: list[ft.Control] | None = None) -> ft.Container:
+    fg = p["sel_text"] if tone == ACCENT else (tone if p["is_dark"] else "#B45309")
+    return ft.Container(
+        width=width,
+        padding=ft.Padding.symmetric(vertical=26, horizontal=20),
+        border_radius=ft.BorderRadius.all(26),
+        bgcolor=p["surface"],
+        border=ft.Border.all(1, p["surface_border"]),
+        alignment=ft.Alignment(0, 0),
+        content=ft.Column(
+            spacing=8,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[
+                ft.Container(
+                    width=58, height=58,
+                    border_radius=ft.BorderRadius.all(29),
+                    bgcolor=ft.Colors.with_opacity(0.14, tone),
+                    border=ft.Border.all(1, ft.Colors.with_opacity(0.28, tone)),
+                    alignment=ft.Alignment(0, 0),
+                    content=icon,
+                ),
+                ft.Container(height=2),
+                ft.Text(title, size=16, weight=ft.FontWeight.W_700, color=p["text"],
+                        text_align=ft.TextAlign.CENTER),
+                ft.Text(detail, size=11.5, color=p["text_dim"], text_align=ft.TextAlign.CENTER),
+                *(extra or []),
+            ],
+        ),
+    )
+
+
+def _loading(p: dict, width: float) -> ft.Container:
+    return _state_card(
+        p, width=width,
+        icon=ft.ProgressRing(width=26, height=26, stroke_width=3, color=p["sel_text"]),
+        title="正在同步乐谱库…",
+        detail="首次加载会自动缓存，之后断网也能看已下载的乐谱",
+    )
+
+
+def _offline(p: dict, page, library: LibraryState, width: float) -> ft.Container:
+    retry = ft.Container(
+        margin=ft.Margin.only(top=4),
+        padding=ft.Padding.symmetric(vertical=9, horizontal=20),
+        border_radius=ft.BorderRadius.all(13),
+        gradient=ft.LinearGradient(
+            begin=ft.Alignment(-1, 0), end=ft.Alignment(1, 0),
+            colors=[ACCENT, "#2DD4BF"],
+        ),
+        ink=True,
+        on_click=lambda e: page.run_task(lib.refresh, library),
+        content=ft.Row(
+            spacing=6, tight=True, alignment=ft.MainAxisAlignment.CENTER,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[
+                ft.Icon(ft.Icons.REFRESH_ROUNDED, size=16, color="#04231A"),
+                ft.Text("重新加载", size=12.5, weight=ft.FontWeight.W_700, color="#04231A"),
+            ],
+        ),
+    )
+    return _state_card(
+        p, width=width, tone=WARN,
+        icon=ft.Icon(ft.Icons.CLOUD_OFF_ROUNDED, size=28,
+                     color=WARN if p["is_dark"] else "#B45309"),
+        title="乐谱库暂时连不上",
+        detail=(library.error or "连不上服务器")
+        + "\n在「我的 → 服务器」确认后台地址后重试",
+        extra=[retry],
+    )
+
+
+def _empty(p: dict, query: str, lib_all: tuple, width: float, *,
+           on_search_all, on_clear) -> ft.Container:
+    extra: list[ft.Control] = []
+    if query.strip():
+        title = f"没有找到「{query.strip()}」"
+        detail = "已加载的乐谱里没有匹配，可以直接搜索全库"
+        if on_search_all is not None:
+            extra.append(ft.Container(height=4))
+            extra.append(ft.Row(
+                spacing=8,
+                alignment=ft.MainAxisAlignment.CENTER,
+                controls=[
+                    ft.Container(
+                        padding=ft.Padding.symmetric(vertical=8, horizontal=16),
+                        border_radius=ft.BorderRadius.all(12),
+                        gradient=ft.LinearGradient(
+                            begin=ft.Alignment(-1, 0), end=ft.Alignment(1, 0),
+                            colors=[ACCENT, "#2DD4BF"],
+                        ),
+                        ink=True,
+                        on_click=on_search_all,
+                        content=ft.Text("搜索全库", size=12, weight=ft.FontWeight.W_700,
+                                        color="#04231A"),
+                    ),
+                    ft.Container(
+                        padding=ft.Padding.symmetric(vertical=8, horizontal=16),
+                        border_radius=ft.BorderRadius.all(12),
+                        bgcolor=p["track_bg"],
+                        border=ft.Border.all(1, p["surface_border"]),
+                        ink=True,
+                        on_click=on_clear,
+                        content=ft.Text("清空搜索", size=12, color=p["text_dim"]),
+                    ),
+                ],
+            ))
+    else:
+        title = "乐谱库还是空的"
+        detail = "稍后重试，或在后台曲库添加乐谱"
+    return _state_card(
+        p, width=width,
+        icon=ft.Icon(ft.Icons.SEARCH_OFF_ROUNDED, size=28,
+                     color=ft.Colors.with_opacity(0.9, p["text_dim"])),
+        title=title, detail=detail, tone=ACCENT, extra=extra,
+    )
+
+
+def _detail_loading(p: dict, title: str, width: float) -> ft.Container:
+    return _state_card(
+        p, width=width,
+        icon=ft.ProgressRing(width=26, height=26, stroke_width=3, color=p["sel_text"]),
+        title="正在翻开乐谱…",
+        detail=title,
+    )
+
+
+def _detail_error(p: dict, library: LibraryState, *, title: str,
+                  on_back, width: float) -> ft.Container:
+    back = ft.Container(
+        margin=ft.Margin.only(top=4),
+        padding=ft.Padding.symmetric(vertical=8, horizontal=18),
+        border_radius=ft.BorderRadius.all(12),
+        bgcolor=ft.Colors.with_opacity(0.14, ACCENT),
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.30, ACCENT)),
+        ink=True,
+        on_click=lambda e: on_back(),
+        content=ft.Row(
+            spacing=5, tight=True,
+            controls=[
+                ft.Icon(ft.Icons.ARROW_BACK_ROUNDED, size=15, color=p["sel_text"]),
+                ft.Text("返回乐谱列表", size=12, weight=ft.FontWeight.W_600, color=p["sel_text"]),
+            ],
+        ),
+    )
+    return _state_card(
+        p, width=width, tone=WARN,
+        icon=ft.Icon(ft.Icons.ERROR_OUTLINE_ROUNDED, size=28,
+                     color=WARN if p["is_dark"] else "#B45309"),
+        title=f"《{title}》暂时打不开",
+        detail=library.detail_error or "稍后再试",
+        extra=[back],
+    )
+
+
+# ============================================================
+# 列表网格 + 封面卡片
+# ============================================================
+def _grid(p: dict, page, shown, *, on_open, library: LibraryState,
+          width: float) -> ft.GridView:
     h = min(GRID_MAX_HEIGHT, max(320.0, _window_h(page) - GRID_TOP_OFFSET))
 
     def on_scroll(e):
-        """快滚到底就拉下一页；``load_more`` 内部有 loading 保护，重复触发无副作用"""
-        if e.max_scroll_extent and e.pixels >= e.max_scroll_extent - 200:
+        """快滚到底就拉下一页；load_more 内部有 loading 保护，重复触发无副作用"""
+        if e.max_scroll_extent and e.pixels >= e.max_scroll_extent - 160:
             page.run_task(lib.load_more, library)
 
     return ft.GridView(
-        width=content_width(page),
+        width=width,
         height=h,
         max_extent=GRID_MAX_EXTENT,
         child_aspect_ratio=CARD_ASPECT,
         spacing=12,
-        run_spacing=12,
+        run_spacing=13,
         on_scroll=on_scroll,
         controls=[_card(p, s, on_open) for s in shown],
     )
 
 
 def _card(p: dict, song: lib.Song, on_open) -> ft.Container:
-    # 封面底垫：图还在下载时是「纸」色（浅色白纸 / 深色主题垫暗色），不是刺眼的白块
+    # 封面保持白纸感（谱子本身就是白纸黑字），加载中也不闪白块
     cover = ft.Container(
         expand=True,
-        bgcolor=PAPER if not p["is_dark"] else p["surface"],
-        border_radius=ft.BorderRadius.all(10),
+        bgcolor=PAPER,
+        border_radius=ft.BorderRadius.all(11),
+        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.08, ft.Colors.BLACK)),
         alignment=ft.Alignment(0, 0),
         content=ft.Image(
             src=song.cover or "",
@@ -277,31 +429,37 @@ def _card(p: dict, song: lib.Song, on_open) -> ft.Container:
         ),
     )
     meta = ft.Row(
-        spacing=6,
+        spacing=4,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         controls=[
             ft.Container(
-                padding=ft.Padding.symmetric(vertical=1, horizontal=6),
+                padding=ft.Padding.symmetric(vertical=2, horizontal=7),
                 border_radius=ft.BorderRadius.all(8),
                 bgcolor=p["sel_bg"],
-                content=ft.Text(f"#{song.number}", size=9, color=p["sel_text"]),
+                content=ft.Text(f"#{song.number:03d}", size=9.5,
+                                weight=ft.FontWeight.W_600, color=p["sel_text"]),
             ),
+            ft.Container(expand=True),
+            ft.Icon(ft.Icons.AUTO_STORIES_ROUNDED, size=11, color=p["text_faint"]),
             ft.Text(f"{song.page_count} 页", size=10, color=p["text_faint"]),
         ],
     )
     return ft.Container(
-        **card(p, 14, padding=(8, 8)),
+        bgcolor=p["surface"],
+        border_radius=ft.BorderRadius.all(20),
+        border=ft.Border.all(1, p["surface_border"]),
+        padding=ft.Padding.all(8),
         ink=True,
         animate=ft.Animation(200, ft.AnimationCurve.EASE_OUT),
-        tooltip=f"{song.title}　{song.key}",
+        tooltip=f"{song.title} · {song.page_count} 页",
         on_click=lambda e: on_open(song.key),
         content=ft.Column(
             expand=True,
-            spacing=7,
+            spacing=6,
             tight=True,
             controls=[
                 cover,
-                ft.Text(song.title, size=12, weight=ft.FontWeight.W_600,
+                ft.Text(song.title, size=13.5, weight=ft.FontWeight.W_600,
                         color=p["text"], max_lines=1,
                         overflow=ft.TextOverflow.ELLIPSIS, no_wrap=True),
                 meta,
@@ -310,47 +468,23 @@ def _card(p: dict, song: lib.Song, on_open) -> ft.Container:
     )
 
 
-def _empty(p: dict, query: str, lib_all: tuple) -> ft.Container:
-    hint = (f"曲库里现在有 {len(lib_all)} 首" if lib_all else "曲库是空的，去后台「吉他谱库」上传")
-    return ft.Container(
-        **card(p, 20, padding=(28, 20)),
-        alignment=ft.Alignment(0, 0),
-        content=ft.Column(
-            spacing=8, tight=True,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            controls=[
-                ft.Icon(ft.Icons.SEARCH_OFF_ROUNDED, size=34, color=p["text_faint"]),
-                ft.Text(f"没找到「{query}」", size=14, color=p["text_dim"]),
-                ft.Text(f"换个歌名，或直接输序号　·　{hint}",
-                        size=11, color=p["text_faint"]),
-            ],
-        ),
-    )
-
-
 # ============================================================
-# 看谱态：纸 + 翻页 + 缩放
+# 看谱态：同宽渐变工具栏 + 页码胶囊 + 一屏看整页的纸
 # ============================================================
 def _reader(p: dict, page, song: lib.Song | None, pages: tuple[str, ...],
-            index: int, set_index, on_back) -> ft.Container:
-    """看谱：``pages`` 来自详情接口（列表项本身不带 pages）"""
-    title = song.title if song else "曲谱"
+            index: int, set_index, *, on_back, width: float) -> ft.Container:
+    title = song.title if song else "乐谱"
     number = song.number if song else 0
 
     # 一屏看整整一页：宽度取「内容区宽度」与「按可用高度反推的宽度」的小者。
-    # 只按宽度撑满的话，A4 谱比屏幕高一截 —— 手机上就是下半页看不到；而且
-    # InteractiveViewer 会吃掉滚轮/拖动，用户也没法把纸往下滚，等于永远看不全。
-    avail_w = content_width(page)
+    avail_w = width
     avail_h = max(320.0, _window_h(page) - READER_CHROME_H)
     paper_w = min(avail_w, avail_h * PAPER_ASPECT)
     paper_h = paper_w / PAPER_ASPECT
     inner_w, inner_h = paper_w - 8, paper_h - 8           # 减掉纸内 padding(4)
-    # 解码宽度按纸宽 3 倍取（放大到 3 倍仍清晰），上限 PAGE_CACHE_W
     cache_w = int(min(PAGE_CACHE_W, max(750.0, paper_w * 3)))
 
-    # 谱面配色跟全局主题走：深色主题 → 反色（白纸变黑纸），浅色主题 → 白纸
     night = bool(p["is_dark"])
-    # 反色是渲染层的（只在 Image 上挂 color + blend，图片文件不动、不生成副本）
     invert = {"color": ft.Colors.WHITE, "color_blend_mode": ft.BlendMode.DIFFERENCE} if night else {}
 
     view = ft.PageView(
@@ -370,8 +504,6 @@ def _reader(p: dict, page, song: lib.Song | None, pages: tuple[str, ...],
                     scale_enabled=True,
                     content=ft.Image(
                         src=src,
-                        # 显式宽高：不给尺寸时 Image 按解码后的像素尺寸铺开（2480 派生的
-                        # 1400px 宽），比纸宽好几倍，纸 clip 掉 → 手机上看不全右下角
                         width=inner_w,
                         height=inner_h,
                         fit=ft.BoxFit.CONTAIN,
@@ -384,77 +516,97 @@ def _reader(p: dict, page, song: lib.Song | None, pages: tuple[str, ...],
             for src in pages
         ],
     )
-
-    # 一张「纸」：白底 + 圆角 + 柔和投影，暗色 app 里白谱这么放才不刺眼；
-    # 夜间纸变黑，底色跟着换成主题暗色（图铺满整张纸，接缝看不出来）
     paper = ft.Container(
         width=paper_w,
         height=paper_h,
         bgcolor=NIGHT_BG if night else PAPER,
-        border_radius=ft.BorderRadius.all(16),
-        border=ft.Border.all(1, p["surface_border"]),
+        border_radius=ft.BorderRadius.all(18),
+        border=ft.Border.all(
+            1, ft.Colors.with_opacity(0.16, ft.Colors.WHITE) if night else p["surface_border"]
+        ),
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         shadow=ft.BoxShadow(
-            blur_radius=18 if night else 28,
+            blur_radius=20 if night else 28,
             spread_radius=0,
-            color=ft.Colors.with_opacity(0.30 if night else 0.45, ft.Colors.BLACK),
+            color=ft.Colors.with_opacity(0.32 if night else 0.42, ft.Colors.BLACK),
             offset=ft.Offset(0, 10),
         ),
         content=view,
     )
 
-    # 页码和提示都放在纸**上面**：纸撑满宽度后会比屏幕高，放下面得滚到底才够得到
-    controls: list[ft.Control] = [_reader_bar(p, title, number, pages, index, on_back)]
+    controls: list[ft.Control] = [
+        _reader_bar(p, title, number, pages, index, on_back, width=paper_w)
+    ]
     if len(pages) > 1:
         controls.append(_page_chips(p, pages, index, set_index))
     controls.append(ft.Text(
-        "滚轮/双指缩放看细节，左右滑或点页码翻页　·　谱面配色跟随主题",
-        size=10, color=p["text_faint"], text_align=ft.TextAlign.CENTER,
+        "双指或滚轮缩放 · 左右滑动或点页码翻页" if len(pages) > 1
+        else "双指或滚轮缩放查看谱面细节",
+        size=10.5, color=p["text_faint"], text_align=ft.TextAlign.CENTER,
     ))
     controls.append(ft.Row([paper], alignment=ft.MainAxisAlignment.CENTER))
 
-    body = ft.Column(
-        spacing=12,
-        tight=True,
-        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-        controls=controls,
+    return ft.Container(
+        width=paper_w,
+        alignment=ft.Alignment(0, -1),
+        content=ft.Column(
+            width=paper_w,
+            spacing=10,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=controls,
+        ),
     )
-    return ft.Container(alignment=ft.Alignment(0, -1), content=body)
 
 
 def _reader_bar(p: dict, title: str, number: int, pages: tuple[str, ...],
-                index: int, on_back) -> ft.Control:
+                index: int, on_back, *, width: float) -> ft.Control:
+    back = ft.Container(
+        width=38, height=38,
+        border_radius=ft.BorderRadius.all(13),
+        bgcolor=p["track_bg"],
+        border=ft.Border.all(1, p["surface_border"]),
+        alignment=ft.Alignment(0, 0),
+        ink=True,
+        tooltip="返回乐谱列表",
+        on_click=lambda e: on_back(),
+        content=ft.Icon(ft.Icons.ARROW_BACK_ROUNDED, size=20, color=p["text"]),
+    )
     return ft.Container(
-        **card(p, 18, padding=(8, 10)),
+        width=width,
+        padding=ft.Padding.symmetric(vertical=9, horizontal=9),
+        border_radius=ft.BorderRadius.all(22),
+        gradient=ft.LinearGradient(
+            begin=ft.Alignment(-1, -1), end=ft.Alignment(1, 1),
+            colors=p["hero_gradient"],
+        ),
+        border=ft.Border.all(1, p["surface_border"]),
+        shadow=ft.BoxShadow(
+            blur_radius=20, offset=ft.Offset(0, 8),
+            color=ft.Colors.with_opacity(0.24 if p["is_dark"] else 0.08, "#000000"),
+        ),
         content=ft.Row(
             spacing=10,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
             controls=[
-                ft.IconButton(
-                    icon=ft.Icons.ARROW_BACK_ROUNDED,
-                    icon_size=20,
-                    icon_color=p["text"],
-                    tooltip="返回歌谱列表",
-                    on_click=lambda e: on_back(),
-                ),
+                back,
                 ft.Column(
-                    spacing=1, tight=True, expand=True,
+                    spacing=0, tight=True, expand=True,
                     controls=[
-                        ft.Text(title, size=15, weight=ft.FontWeight.W_600,
+                        ft.Text(title, size=16, weight=ft.FontWeight.W_700,
                                 color=p["text"], no_wrap=True,
                                 overflow=ft.TextOverflow.ELLIPSIS),
                         ft.Text(f"#{number} · 共 {len(pages)} 页",
-                                size=10, color=p["text_faint"]),
+                                size=10.5, color=p["text_dim"], no_wrap=True),
                     ],
                 ),
                 ft.Container(
-                    padding=ft.Padding.symmetric(vertical=4, horizontal=10),
-                    border_radius=ft.BorderRadius.all(10),
-                    bgcolor=p["sel_bg"],
-                    border=ft.Border.all(1, p["sel_border"]),
-                    content=ft.Text(f"{index + 1} / {len(pages)}",
-                                    size=11, weight=ft.FontWeight.W_600,
-                                    color=p["sel_text"]),
+                    padding=ft.Padding.symmetric(vertical=5, horizontal=10),
+                    border_radius=ft.BorderRadius.all(11),
+                    bgcolor=ft.Colors.with_opacity(0.14, ACCENT),
+                    border=ft.Border.all(1, ft.Colors.with_opacity(0.34, ACCENT)),
+                    content=ft.Text(f"{index + 1} / {len(pages)}", size=11,
+                                    weight=ft.FontWeight.W_700, color=p["sel_text"]),
                 ),
             ],
         ),
@@ -464,24 +616,32 @@ def _reader_bar(p: dict, title: str, number: int, pages: tuple[str, ...],
 def _page_chips(p: dict, pages: tuple[str, ...], index: int, set_index) -> ft.Row:
     def chip(i: int) -> ft.Container:
         on = i == index
+        style = dict(
+            gradient=ft.LinearGradient(
+                begin=ft.Alignment(-1, 0), end=ft.Alignment(1, 0),
+                colors=[ACCENT, "#2DD4BF"],
+            ),
+            border=ft.Border.all(1, ft.Colors.with_opacity(0.35, ACCENT)),
+        ) if on else dict(
+            bgcolor=p["surface"],
+            border=ft.Border.all(1, p["surface_border"]),
+        )
         return ft.Container(
-            width=34, height=30,
+            width=38, height=34,
             alignment=ft.Alignment(0, 0),
-            border_radius=ft.BorderRadius.all(10),
+            border_radius=ft.BorderRadius.all(12),
             ink=True,
             animate=ft.Animation(180, ft.AnimationCurve.EASE_OUT),
             on_click=lambda e, i=i: set_index(i),
             tooltip=f"第 {i + 1} 页",
-            **({"bgcolor": p["sel_bg"], "border": ft.Border.all(1, p["sel_border"])}
-               if on else
-               {"bgcolor": ft.Colors.TRANSPARENT, "border": ft.Border.all(1, p["chip_border"])}),
+            **style,
             content=ft.Text(str(i + 1), size=12,
-                            weight=ft.FontWeight.W_600 if on else ft.FontWeight.W_400,
-                            color=p["sel_text"] if on else p["text_dim"]),
+                            weight=ft.FontWeight.W_700 if on else ft.FontWeight.W_500,
+                            color="#04231A" if on else p["text_dim"]),
         )
 
     return ft.Row(
-        wrap=True, spacing=6, run_spacing=6,
+        width=None, wrap=True, spacing=7, run_spacing=7,
         alignment=ft.MainAxisAlignment.CENTER,
         controls=[chip(i) for i in range(len(pages))],
     )

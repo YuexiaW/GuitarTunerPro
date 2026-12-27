@@ -9,13 +9,13 @@ import time
 
 import flet as ft
 
-from core.constants import (DEBUG, IN_TUNE_CENTS, MODE_AUTO, MODE_PRECISE, ROUTE_TUNER,
-                            SAMPLE_RATE, UPDATE_INTERVAL)
+from core.constants import (DEBUG, IN_TUNE_CENTS, MODE_AUTO, MODE_PRECISE, ROUTE_METRONOME,
+                            ROUTE_TUNER, SAMPLE_RATE, UPDATE_INTERVAL)
 from core.pitch import GUITAR_STRINGS, PitchAnalyzer, nearest_string
 from core.tracker import PitchTracker
 from models.settings import settings_state
-from models.state import pitch_state, tuner_state
-from services import notify
+from models.state import metronome_state, pitch_state, tuner_state
+from services import metronome, notify
 from services.recorder import PERMISSION_DENIED, RecorderService
 
 _analyzer: PitchAnalyzer | None = None
@@ -81,12 +81,16 @@ async def stop_capture():
 
 
 def go(page, route: str, current: str | None = None):
-    """统一切页：离开调音页先停采集（导航条与「我的」页快捷入口共用这一处）
+    """统一切页：离开调音页先停采集，离开节拍器页先停节拍器。
 
-    直接 page.navigate 会绕过停采集，麦克风就留在后台跑了。
+    导航条与「我的」页快捷入口共用这一处。
+
+    直接 page.navigate 会绕过这里，麦克风/节拍器就留在后台跑了。
     """
     if route != ROUTE_TUNER and tuner_state.running:
         page.run_task(stop_capture)
+    if route != ROUTE_METRONOME and metronome_state.running:
+        metronome.stop()
     if route != current:
         page.navigate(route)
 
